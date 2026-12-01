@@ -13,7 +13,10 @@
 
 namespace Ebizmarts\MailChimp\Controller\Checkout;
 
+use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Helper\Sync as SyncHelper;
+use Magento\Framework\Data\Form\FormKey\Validator as FormKeyValidator;
+use Magento\Framework\UrlInterface;
 
 class Success extends \Magento\Framework\App\Action\Action
 {
@@ -41,6 +44,10 @@ class Success extends \Magento\Framework\App\Action\Action
      * @var \Ebizmarts\MailChimp\Model\MailChimpInterestGroupFactory
      */
     protected $_interestGroupFactory;
+    /**
+     * @var FormKeyValidator
+     */
+    private $formKeyValidator;
 
     /**
      * @param \Magento\Framework\App\Action\Context $context
@@ -50,6 +57,7 @@ class Success extends \Magento\Framework\App\Action\Action
      * @param \Magento\Checkout\Model\Session $checkoutSession
      * @param \Magento\Newsletter\Model\SubscriberFactory $subscriberFactory
      * @param \Ebizmarts\MailChimp\Model\MailChimpInterestGroupFactory $interestGroupFactory
+     * @param FormKeyValidator $formKeyValidator
      */
     public function __construct(
         \Magento\Framework\App\Action\Context $context,
@@ -58,7 +66,8 @@ class Success extends \Magento\Framework\App\Action\Action
         SyncHelper $syncHelper,
         \Magento\Checkout\Model\Session $checkoutSession,
         \Magento\Newsletter\Model\SubscriberFactory $subscriberFactory,
-        \Ebizmarts\MailChimp\Model\MailChimpInterestGroupFactory $interestGroupFactory
+        \Ebizmarts\MailChimp\Model\MailChimpInterestGroupFactory $interestGroupFactory,
+        FormKeyValidator $formKeyValidator
     ) {
         $this->_pageFactory         =$pageFactory;
         $this->_helper              = $helper;
@@ -66,13 +75,25 @@ class Success extends \Magento\Framework\App\Action\Action
         $this->_checkoutSession     = $checkoutSession;
         $this->_subscriberFactory   = $subscriberFactory;
         $this->_interestGroupFactory= $interestGroupFactory;
+        $this->formKeyValidator     = $formKeyValidator;
         parent::__construct($context);
     }
 
     public function execute()
     {
-        $params     = $this->getRequest()->getParams();
         $order = $this->_checkoutSession->getLastRealOrder();
+        $storeId = $order->getStoreId();
+        $redirectUrl = $this->_helper->getBaserUrl($storeId, UrlInterface::URL_TYPE_WEB);
+        if (!$this->getRequest()->isPost()
+            || !$this->formKeyValidator->validate($this->getRequest())
+            || !$order->getId()
+            || !$this->_helper->isMailChimpEnabled($storeId)
+            || !$this->_helper->getConfigValue(MailChimpHelper::XML_INTEREST_IN_SUCCESS, $storeId)
+        ) {
+            return $this->_redirect($redirectUrl);
+        }
+        $group = $this->getRequest()->getParam('group');
+        $groups = ['group' => is_array($group) ? $group : []];
         /**
          * @var $subscriber \Magento\Newsletter\Model\Subscriber
          * @var $interestGroup \Ebizmarts\MailChimp\Model\MailChimpInterestGroup
@@ -86,7 +107,7 @@ class Success extends \Magento\Framework\App\Action\Action
                     $subscriber->subscribe($subscriber->getEmail());
                 }
                 $interestGroup->getBySubscriberIdStoreId($subscriber->getSubscriberId(), $subscriber->getStoreId());
-                $interestGroup->setGroupdata($this->_helper->serialize($params));
+                $interestGroup->setGroupdata($this->_helper->serialize($groups));
                 $interestGroup->setSubscriberId($subscriber->getSubscriberId());
                 $interestGroup->setStoreId($subscriber->getStoreId());
                 $interestGroup->setUpdatedAt($this->_helper->getGmtDate());
@@ -97,7 +118,7 @@ class Success extends \Magento\Framework\App\Action\Action
                 $this->_subscriberFactory->create()->subscribe($order->getCustomerEmail());
                 $subscriber->loadByEmail($order->getCustomerEmail());
                 $interestGroup->getBySubscriberIdStoreId($subscriber->getSubscriberId(), $subscriber->getStoreId());
-                $interestGroup->setGroupdata($this->_helper->serialize($params));
+                $interestGroup->setGroupdata($this->_helper->serialize($groups));
                 $interestGroup->setSubscriberId($subscriber->getSubscriberId());
                 $interestGroup->setStoreId($subscriber->getStoreId());
                 $interestGroup->setUpdatedAt($this->_helper->getGmtDate());
@@ -107,7 +128,8 @@ class Success extends \Magento\Framework\App\Action\Action
             $this->_helper->log($e->getMessage());
         }
         $this->messageManager->addSuccessMessage(__('Thanks for sharing your interest with us'));
-        $this->_redirect($this->_helper->getBaserUrl($order->getStoreId(), \Magento\Framework\UrlInterface::URL_TYPE_WEB));
+
+        return $this->_redirect($redirectUrl);
     }
     protected function _updateSubscriber($listId, $entityId, $sync_delta = null, $sync_error = null, $sync_modified = null)
     {
