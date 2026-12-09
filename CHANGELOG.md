@@ -1,5 +1,45 @@
 # Change Log
 
+## [102.3.80-p1](https://github.com/mailchimp/mc-magento2/tree/102.3.80-p1)
+
+[Full Changelog](https://github.com/mailchimp/mc-magento2/compare/102.3.79-p1...102.3.80-p1)
+
+**Implemented enhancements:**
+
+- Stop storing Mailchimp API calls, and remove the support log upload [\#2411](https://github.com/mailchimp/mc-magento2/pull/2411)
+
+  Every Mailchimp API call was saved to `mailchimp_notification` with its full request and response, and nothing read that table except the support log upload. Calls are no longer stored, and the table is dropped on `setup:upgrade`. The "Enable Support" and "Clean support period" settings are removed, along with the two statistics crons that fed the table. Registration with ebizmarts is unchanged.
+
+- Point the connect popup at the relay, and open it at the size the consent screen needs [\#2379](https://github.com/mailchimp/mc-magento2/pull/2379)
+
+  "Get API credentials" now opens a single ebizmarts URL instead of Mailchimp's authorize endpoint, so the client id and the redirect address no longer ship inside the extension. The merchant flow is unchanged: the key is shown to copy into the API Key field. The popup opens at 1035x800, the size Mailchimp's consent screen needs, a quarter of the way down the screen so the consent button stays visible.
+
+**Fixed bugs:**
+
+- Harden order sync: one unreadable order no longer aborts the whole `ebizmarts_ecommerce` cron [\#2323](https://github.com/mailchimp/mc-magento2/pull/2323)
+
+  A wrong `Exception` import in `Model/Api/Order.php` disabled the per-order guards in the order sync. An order Magento could not load, for example one with legacy non-JSON payment data, stopped the run for every order after it. It is now logged and skipped.
+
+- Stop sending `campaign_id` on order and cart sync [\#2390](https://github.com/mailchimp/mc-magento2/pull/2390)
+
+  Mailchimp attributes orders and revenue to campaigns itself. The extension sent its own `campaign_id`, which overrode that attribution, and when no click had been recorded it inferred one from the subscriber's current activity, so a full resync rewrote past campaign revenue. That lookup also cost one API call per order and wrote the shopper's email address to the log for every buyer not in the audience. Both are gone, and so is the "Campaign Attribution Action" setting, which only drove them.
+
+- Mirror an unsubscribe wherever Magento makes one, and do not lose it [\#2401](https://github.com/mailchimp/mc-magento2/pull/2401)
+
+  An unsubscribe through the link in Magento's emails, or through the admin newsletter grid's mass action, never reached Mailchimp on this line: the hook that should have sent it targeted a class that only exists from Magento 2.4, and the batch sync only sends subscribed rows. It is now sent to Mailchimp once per unsubscribe, even when Magento's own unsubscription email fails to send.
+
+- Compare the webhook key in constant time [\#2395](https://github.com/mailchimp/mc-magento2/pull/2395)
+
+  The key that authenticates Mailchimp's webhook calls was compared with `!=`. It is now compared with `hash_equals()`, and a key sent as an array is refused with a 403 instead of causing a 500. The key itself is unchanged, so existing webhooks keep working.
+
+- Submit the order-success interest form by POST with a form key [\#2423](https://github.com/mailchimp/mc-magento2/pull/2423)
+
+  The interest form on the order success page now posts with a form key, and `mailchimp/checkout/success` accepts POST only. Only the submitted groups are stored. A request with no order in the checkout session, or made while the form is turned off, is redirected without changing anything.
+
+**Dependencies:**
+
+- Unchanged. The `ebizmarts/mailchimp-lib` floor stays at `>=3.0.44`; nothing in this release asks anything new of the library.
+
 ## [102.3.79-p1](https://github.com/mailchimp/mc-magento2/tree/102.3.79-p1)
 
 [Full Changelog](https://github.com/mailchimp/mc-magento2/compare/102.3.78-p1...102.3.79-p1)
