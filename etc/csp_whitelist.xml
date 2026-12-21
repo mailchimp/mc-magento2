@@ -28,6 +28,14 @@
                 <value id="form-assets-mailchimp" type="host">form-assets.mailchimp.com</value>
                 <value id="mc-sdk-inline" type="hash" algorithm="sha256">XixzHLHNI6aMABAAOkoOkkILEVDbnPvl7w762hRvU2s=</value>
                 <value id="mc_pixel_loader_inline_hash_old" type="hash" algorithm="sha256">6AIRWmXvA3N5Y6wjwDPAyUacVUR9lp2IEko3qG+1Hgk=</value>
+                <value id="mc-sdk-inline-1-25-0" type="hash" algorithm="sha256">WuErF+SlfKXiQusvXVrHQ0+f5fxsL+HYeM1wlgk4F9Y=</value>
+                <value id="mc-sdk-inline-1-25-1" type="hash" algorithm="sha256">McwOoFvGXwJVnzN3PlMIr0Y1PUdAWEOSJL8sMof4Nxk=</value>
+                <value id="mc-sdk-inline-1-25-2" type="hash" algorithm="sha256">Jaa+oFppwWgPQuRq80P9KozbeB+Eot3oVZDBqTkbr2w=</value>
+                <value id="mc-sdk-inline-1-25-3" type="hash" algorithm="sha256">hXTryJfHlZGSwS2HKtHOTeFga/XeEgUgDUnmnpg5+T0=</value>
+                <value id="mc-sdk-inline-1-25-4" type="hash" algorithm="sha256">jCV+zVhKKEwvSzw9SSUuG94L0uN6duOCRI4up7mez9w=</value>
+                <value id="mc-sdk-inline-1-25-5" type="hash" algorithm="sha256">OsGuof3sdkuuqVURDBCh3sIhwSKN3LhAgBT+NTW5vJk=</value>
+                <value id="mc-sdk-inline-1-26-0" type="hash" algorithm="sha256">lCirg75x+XpTsv0wLvI+jDqH2McIBZDXIH15YsOqShg=</value>
+                <value id="mc-sdk-inline-1-26-1" type="hash" algorithm="sha256">V7/LcUUWiwPnRZHTBd3ekrkQtHP9iveU4Fri7Ti6Uc8=</value>
             </values>
         </policy>
         <policy id='style-src'>

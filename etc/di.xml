@@ -113,7 +113,4 @@
             <argument name="helper" xsi:type="object">Ebizmarts\MailChimp\Helper\Data\Proxy</argument>
         </arguments>
     </type>
-    <type name="Magento\Checkout\CustomerData\Cart">
-        <plugin name="mailchimp_pixel_cart_data" type="Ebizmarts\MailChimp\Plugin\Checkout\CustomerData\CartPlugin" sortOrder="10"/>
-    </type>
 </config>

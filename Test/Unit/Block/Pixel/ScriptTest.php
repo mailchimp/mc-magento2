@@ -14,6 +14,7 @@ namespace Ebizmarts\MailChimp\Test\Unit\Block\Pixel;
 use Ebizmarts\MailChimp\Block\Pixel\Script;
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\UrlInterface;
 use Magento\Framework\View\Element\Template;
 use Magento\Store\Model\ScopeInterface;
 use Magento\Store\Model\Store;
@@ -51,6 +52,12 @@ class ScriptTest extends TestCase
         $context->method('getStoreManager')->willReturn($storeManager);
         $context->method('getScopeConfig')->willReturn($scopeConfig);
 
+        $urlBuilder = $this->createMock(UrlInterface::class);
+        $urlBuilder->method('getUrl')->willReturnCallback(function ($route) {
+            return 'https://shop.test/' . $route . '/';
+        });
+        $context->method('getUrlBuilder')->willReturn($urlBuilder);
+
         return new Script($context, $helper);
     }
 
@@ -77,6 +84,14 @@ class ScriptTest extends TestCase
         $this->assertSame('https://chimpstatic.com/pixel.js', $result['scriptUrl']);
         $this->assertSame(3, $result['websiteId']);
         $this->assertFalse($result['restrictionMode']);
+    }
+
+    public function testGetPixelConfigTellsTheScriptWhereToCollectCartAdds(): void
+    {
+        $block  = $this->makeBlock(true, 'https://chimpstatic.com/pixel.js', 1, false);
+        $result = $block->getPixelConfig();
+
+        $this->assertSame('https://shop.test/mailchimp/pixel/atc/', $result['atcUrl']);
     }
 
     public function testGetPixelConfigReflectsCookieRestrictionMode(): void

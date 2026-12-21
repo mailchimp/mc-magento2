@@ -29,7 +29,7 @@ use Magento\Framework\View\Element\Template;
  *   sending to the Pixel SDK (SHA-256 when SubtleCrypto is available).
  *
  * For guest customers identify() is triggered from the checkout email field
- * blur event in pixel.js (hookCheckoutEmailField), so no server-side data
+ * blur event in pixel/identify.js (hookCheckoutEmailField), so no server-side data
  * is needed for that path.
  */
 class Identity extends Template

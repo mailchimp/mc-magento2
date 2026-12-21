@@ -10,8 +10,10 @@
 (function () {
     'use strict';
     var DATA_ID = 'mailchimp-pixel-search-data';
-    var POLL_INTERVAL_MS = 100;
-    var POLL_MAX_ATTEMPTS = 100;
+    // A track() made before the SDK is ready is dropped silently, so wait as
+    // long as the consent loader may still start it (~30 min, bounded).
+    var POLL_INTERVAL_MS = 500;
+    var POLL_MAX_ATTEMPTS = 3600;
     var POST_READY_GRACE_MS = 1000;
 
     function isPixelReady() {
