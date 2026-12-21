@@ -17,7 +17,10 @@ use Ebizmarts\MailChimp\Model\Pixel\EventCounter;
 /**
  * Yesterday's Pixel event counts for one store view, as status report fields.
  *
- * Four keys or none:
+ * Five keys or none:
+ *  - `px_store_id`: the store view the set is for, an integer. Store views on
+ *    one base URL and Mailchimp account share one edge identity, and each
+ *    counts its own day in its own time zone, so the set has to say whose it is;
  *  - `px_day`: the last closed day, Y-m-d, in the store view's time zone;
  *  - `px_add_to_cart_recorded`, `px_checkout_started_rendered`,
  *    `px_purchased_rendered`: integers.
@@ -75,6 +78,7 @@ class PixelEventReport
         $counts = $this->counter->read($storeId, $day);
 
         return [
+            'px_store_id'                  => (int)$storeId,
             'px_day'                       => $day,
             'px_add_to_cart_recorded'      => $this->bounded($counts[EventCounter::ADD_TO_CART]),
             'px_checkout_started_rendered' => $this->bounded($counts[EventCounter::CHECKOUT_STARTED]),

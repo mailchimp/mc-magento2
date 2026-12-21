@@ -48,17 +48,42 @@ class PixelEventReportTest extends TestCase
         ];
     }
 
-    public function testYesterdaysCountsAreSentAsTheFourKeys()
+    public function testYesterdaysCountsAreSentAsTheFiveKeys()
     {
         $fields = $this->report(true, 'https://chimpstatic.com/x.js', $this->counts(41, 9, 6))->forStore(2);
 
         $this->assertSame([
+            'px_store_id'                  => 2,
             'px_day'                       => '2026-12-20',
             'px_add_to_cart_recorded'      => 41,
             'px_checkout_started_rendered' => 9,
             'px_purchased_rendered'        => 6,
         ], $fields);
         $this->assertSame([[2, '2026-12-20']], $this->readDays);
+    }
+
+    public function testEachStoreViewSendsItsOwnIdAsAnInteger()
+    {
+        // Store views on one base URL share an edge identity; the id is what
+        // keeps their sets apart. Store ids can arrive as strings.
+        $report = $this->report(true, 'https://chimpstatic.com/x.js', $this->counts(1, 1, 1));
+
+        $this->assertSame(1, $report->forStore(1)['px_store_id']);
+        $this->assertSame(7, $report->forStore('7')['px_store_id']);
+    }
+
+    public function testTheStoreIdTravelsOnlyWithTheRestOfTheSet()
+    {
+        // All five or none: a Pixel-off store view sends no store id either.
+        $this->assertArrayNotHasKey(
+            'px_store_id',
+            $this->report(false, 'https://chimpstatic.com/x.js', $this->counts(5, 5, 5))->forStore(3)
+        );
+        $fields = $this->report(true, 'https://chimpstatic.com/x.js', $this->counts(0, 0, 0))->forStore(3);
+        $this->assertSame(
+            ['px_store_id', 'px_day', 'px_add_to_cart_recorded', 'px_checkout_started_rendered', 'px_purchased_rendered'],
+            array_keys($fields)
+        );
     }
 
     public function testThePixelOnWithNoTrafficSendsRealZeros()

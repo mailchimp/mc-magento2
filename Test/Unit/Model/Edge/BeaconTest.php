@@ -945,6 +945,7 @@ class BeaconTest extends TestCase
     {
         $this->pixelEvents = $this->createMock(PixelEventReport::class);
         $this->pixelEvents->method('forStore')->with(self::STORE_ID)->willReturn([
+            'px_store_id' => self::STORE_ID,
             'px_day' => '2026-12-20',
             'px_add_to_cart_recorded' => 41,
             'px_checkout_started_rendered' => 9,
@@ -958,7 +959,8 @@ class BeaconTest extends TestCase
             ->with(
                 'ebz_live',
                 $this->callback(function ($body) {
-                    return $body['px_day'] === '2026-12-20'
+                    return $body['px_store_id'] === self::STORE_ID
+                        && $body['px_day'] === '2026-12-20'
                         && $body['px_add_to_cart_recorded'] === 41
                         && $body['px_checkout_started_rendered'] === 9
                         && $body['px_purchased_rendered'] === 6
@@ -982,7 +984,8 @@ class BeaconTest extends TestCase
             ->with(
                 'ebz_live',
                 $this->callback(function ($body) {
-                    return !array_key_exists('px_day', $body) && $body['cfg_active'] === true;
+                    return !array_key_exists('px_day', $body) && !array_key_exists('px_store_id', $body)
+                        && $body['cfg_active'] === true;
                 })
             )
             ->willReturn(new Response(Response::OK, 200, ['notifications' => 0]));
