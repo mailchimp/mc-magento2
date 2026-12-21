@@ -15,6 +15,7 @@ use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Pixel\AddToCartPayload;
 use Ebizmarts\MailChimp\Model\Pixel\AfterCommit;
 use Ebizmarts\MailChimp\Model\Pixel\AddToCartQueue;
+use Ebizmarts\MailChimp\Model\Pixel\EventCounter;
 use Ebizmarts\MailChimp\Model\Plugin\Pixel\ReconfiguredCartLine;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
@@ -77,6 +78,11 @@ class QuoteItemSave implements ObserverInterface
     private $logger;
 
     /**
+     * @var EventCounter
+     */
+    private $eventCounter;
+
+    /**
      * Lines already reported in this request, by item id.
      *
      * @var array
@@ -89,19 +95,22 @@ class QuoteItemSave implements ObserverInterface
      * @param AddToCartQueue   $queue
      * @param AfterCommit      $afterCommit
      * @param LoggerInterface  $logger
+     * @param EventCounter     $eventCounter
      */
     public function __construct(
         MailChimpHelper $helper,
         AddToCartPayload $payload,
         AddToCartQueue $queue,
         AfterCommit $afterCommit,
-        LoggerInterface $logger
+        LoggerInterface $logger,
+        EventCounter $eventCounter
     ) {
         $this->helper = $helper;
         $this->payload = $payload;
         $this->queue = $queue;
         $this->afterCommit = $afterCommit;
         $this->logger = $logger;
+        $this->eventCounter = $eventCounter;
     }
 
     /**
@@ -131,6 +140,12 @@ class QuoteItemSave implements ObserverInterface
             $this->reported[$itemId] = true;
 
             $storeId = (int)$item->getStoreId();
+            // Counted before the Pixel check, for the daily report, and once
+            // the cart has committed: the counter's row must not be locked
+            // for the length of the cart's transaction.
+            $this->afterCommit->run(function () use ($storeId) {
+                $this->eventCounter->count(EventCounter::ADD_TO_CART, $storeId);
+            });
             if (!$this->helper->isPixelEnabled($storeId) || !$this->helper->getPixelScriptUrl($storeId)) {
                 return;
             }

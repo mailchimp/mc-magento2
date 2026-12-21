@@ -168,5 +168,20 @@
         "constraint": {
             "PRIMARY": true
         }
+    },
+    "mailchimp_pixel_event_daily": {
+        "column": {
+            "store_id": true,
+            "day": true,
+            "add_to_cart": true,
+            "checkout_started": true,
+            "purchased": true
+        },
+        "index": {
+            "MAILCHIMP_PIXEL_EVENT_DAILY_DAY": true
+        },
+        "constraint": {
+            "PRIMARY": true
+        }
     }
 }

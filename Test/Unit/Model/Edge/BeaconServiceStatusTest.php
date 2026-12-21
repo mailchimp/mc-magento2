@@ -17,6 +17,7 @@ use Ebizmarts\MailChimp\Model\Edge\Client;
 use Ebizmarts\MailChimp\Model\Edge\ConfigSnapshot;
 use Ebizmarts\MailChimp\Model\Edge\LivenessSignals;
 use Ebizmarts\MailChimp\Model\Edge\NotificationDelivery;
+use Ebizmarts\MailChimp\Model\Edge\PixelEventReport;
 use Ebizmarts\MailChimp\Model\Edge\Response;
 use Ebizmarts\MailChimp\Model\ServiceStatus;
 use Magento\Framework\App\Config\ScopeConfigInterface;
@@ -113,7 +114,8 @@ class BeaconServiceStatusTest extends TestCase
             $this->createMock(NotificationDelivery::class),
             $metadata,
             $this->createMock(ScopeConfigInterface::class),
-            $this->serviceStatus
+            $this->serviceStatus,
+            $this->createMock(PixelEventReport::class)
         );
     }
 

@@ -12,6 +12,7 @@
 namespace Ebizmarts\MailChimp\Block\Pixel;
 
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
+use Ebizmarts\MailChimp\Model\Pixel\EventCounter;
 use Ebizmarts\MailChimp\Model\Product\LeafProductIdResolver;
 use Magento\Checkout\Model\Session as CheckoutSession;
 use Magento\Framework\View\Element\Template;
@@ -38,10 +39,16 @@ class Checkout extends Template
     protected $leafProductIdResolver;
 
     /**
+     * @var EventCounter
+     */
+    private $eventCounter;
+
+    /**
      * @param Template\Context      $context
      * @param MailChimpHelper       $helper
      * @param CheckoutSession       $checkoutSession
      * @param LeafProductIdResolver $leafProductIdResolver
+     * @param EventCounter|null     $eventCounter
      * @param array                 $data
      */
     public function __construct(
@@ -49,12 +56,15 @@ class Checkout extends Template
         MailChimpHelper $helper,
         CheckoutSession $checkoutSession,
         LeafProductIdResolver $leafProductIdResolver,
+        ?EventCounter $eventCounter = null,
         array $data = []
     ) {
         parent::__construct($context, $data);
         $this->helper                = $helper;
         $this->checkoutSession       = $checkoutSession;
         $this->leafProductIdResolver = $leafProductIdResolver;
+        $this->eventCounter          = $eventCounter
+            ?: \Magento\Framework\App\ObjectManager::getInstance()->get(EventCounter::class);
     }
 
     /**
@@ -136,6 +146,8 @@ class Checkout extends Template
     public function _toHtml(): string
     {
         $storeId = (int)$this->_storeManager->getStore()->getId();
+        // Counted here, before the Pixel check, for the daily report.
+        $this->eventCounter->countOncePerRequest(EventCounter::CHECKOUT_STARTED, $storeId);
         if (!$this->helper->isPixelEnabled($storeId)) {
             return '';
         }

@@ -12,6 +12,7 @@
 namespace Ebizmarts\MailChimp\Block\Pixel;
 
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
+use Ebizmarts\MailChimp\Model\Pixel\EventCounter;
 use Ebizmarts\MailChimp\Model\Product\LeafProductIdResolver;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Checkout\Model\Session as CheckoutSession;
@@ -44,11 +45,17 @@ class Order extends Template
     protected $leafProductIdResolver;
 
     /**
+     * @var EventCounter
+     */
+    private $eventCounter;
+
+    /**
      * @param Template\Context           $context
      * @param MailChimpHelper            $helper
      * @param CheckoutSession            $checkoutSession
      * @param ProductRepositoryInterface $productRepository
      * @param LeafProductIdResolver      $leafProductIdResolver
+     * @param EventCounter|null          $eventCounter
      * @param array                      $data
      */
     public function __construct(
@@ -57,6 +64,7 @@ class Order extends Template
         CheckoutSession $checkoutSession,
         ProductRepositoryInterface $productRepository,
         LeafProductIdResolver $leafProductIdResolver,
+        ?EventCounter $eventCounter = null,
         array $data = []
     ) {
         parent::__construct($context, $data);
@@ -64,6 +72,8 @@ class Order extends Template
         $this->checkoutSession       = $checkoutSession;
         $this->productRepository     = $productRepository;
         $this->leafProductIdResolver = $leafProductIdResolver;
+        $this->eventCounter          = $eventCounter
+            ?: \Magento\Framework\App\ObjectManager::getInstance()->get(EventCounter::class);
     }
 
     /**
@@ -145,11 +155,13 @@ class Order extends Template
     public function _toHtml(): string
     {
         $storeId = (int)$this->_storeManager->getStore()->getId();
-        if (!$this->helper->isPixelEnabled($storeId)) {
-            return '';
-        }
         $order = $this->checkoutSession->getLastRealOrder();
         if (!$order || !$order->getId()) {
+            return '';
+        }
+        // Counted here, before the Pixel check, for the daily report.
+        $this->eventCounter->countOncePerRequest(EventCounter::PURCHASED, $storeId);
+        if (!$this->helper->isPixelEnabled($storeId)) {
             return '';
         }
         return parent::_toHtml();

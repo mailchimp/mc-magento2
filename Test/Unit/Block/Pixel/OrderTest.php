@@ -13,6 +13,7 @@ namespace Ebizmarts\MailChimp\Test\Unit\Block\Pixel;
 
 use Ebizmarts\MailChimp\Block\Pixel\Order;
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
+use Ebizmarts\MailChimp\Model\Pixel\EventCounter;
 use Ebizmarts\MailChimp\Model\Product\LeafProductIdResolver;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product;
@@ -109,7 +110,8 @@ class OrderTest extends TestCase
             $helper,
             $checkoutSession,
             $productRepository,
-            new LeafProductIdResolver()
+            new LeafProductIdResolver(),
+            $this->createMock(EventCounter::class)
         );
     }
 

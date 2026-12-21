@@ -17,6 +17,7 @@ use Ebizmarts\MailChimp\Model\Edge\Client;
 use Ebizmarts\MailChimp\Model\Edge\ConfigSnapshot;
 use Ebizmarts\MailChimp\Model\Edge\LivenessSignals;
 use Ebizmarts\MailChimp\Model\Edge\NotificationDelivery;
+use Ebizmarts\MailChimp\Model\Edge\PixelEventReport;
 use Ebizmarts\MailChimp\Model\Edge\Response;
 use Ebizmarts\MailChimp\Model\ServiceStatus;
 use Magento\Framework\App\Config\ScopeConfigInterface;
@@ -45,6 +46,13 @@ class BeaconTest extends TestCase
      * @var ScopeConfigInterface|\PHPUnit\Framework\MockObject\MockObject
      */
     private $scopeConfig;
+
+    /**
+     * Set before makeBeacon() to control the Pixel event counts.
+     *
+     * @var PixelEventReport|\PHPUnit\Framework\MockObject\MockObject|null
+     */
+    private $pixelEvents;
 
     /**
      * Builds a beacon over one active store view.
@@ -117,7 +125,8 @@ class BeaconTest extends TestCase
             $this->createMock(NotificationDelivery::class),
             $metadata,
             $this->scopeConfig,
-            $this->createMock(ServiceStatus::class)
+            $this->createMock(ServiceStatus::class),
+            $this->pixelEvents ?: $this->createMock(PixelEventReport::class)
         );
     }
 
@@ -275,7 +284,8 @@ class BeaconTest extends TestCase
             $this->createMock(NotificationDelivery::class),
             $metadata,
             $this->createMock(ScopeConfigInterface::class),
-            $this->createMock(ServiceStatus::class)
+            $this->createMock(ServiceStatus::class),
+            $this->createMock(PixelEventReport::class)
         ))->execute();
     }
 
@@ -479,7 +489,8 @@ class BeaconTest extends TestCase
             new NotificationDelivery($client, $helper, $this->createMock(NotifierInterface::class)),
             $metadata,
             $this->createMock(ScopeConfigInterface::class),
-            $this->createMock(ServiceStatus::class)
+            $this->createMock(ServiceStatus::class),
+            $this->createMock(PixelEventReport::class)
         );
 
         $beacon->execute();
@@ -560,7 +571,8 @@ class BeaconTest extends TestCase
             $this->createMock(NotificationDelivery::class),
             $metadata,
             $scopeConfig,
-            $this->createMock(ServiceStatus::class)
+            $this->createMock(ServiceStatus::class),
+            $this->createMock(PixelEventReport::class)
         ))->execute();
 
         $this->assertCount(1, $slotWrites, 'the cron slot was written once per store view instead of once');
@@ -643,7 +655,8 @@ class BeaconTest extends TestCase
             $this->createMock(NotificationDelivery::class),
             $metadata,
             $this->createMock(ScopeConfigInterface::class),
-            $this->createMock(ServiceStatus::class)
+            $this->createMock(ServiceStatus::class),
+            $this->createMock(PixelEventReport::class)
         );
     }
 
@@ -768,7 +781,8 @@ class BeaconTest extends TestCase
             $this->createMock(NotificationDelivery::class),
             $metadata,
             $this->createMock(ScopeConfigInterface::class),
-            $this->createMock(ServiceStatus::class)
+            $this->createMock(ServiceStatus::class),
+            $this->createMock(PixelEventReport::class)
         ))->execute();
     }
 
@@ -857,7 +871,8 @@ class BeaconTest extends TestCase
                 $this->createMock(NotificationDelivery::class),
                 $metadata,
                 $this->createMock(ScopeConfigInterface::class),
-                $this->createMock(ServiceStatus::class)
+                $this->createMock(ServiceStatus::class),
+                $this->createMock(PixelEventReport::class)
             ),
             $client,
         ];
@@ -926,4 +941,55 @@ class BeaconTest extends TestCase
         $this->assertSame(1, $captured['flushes'] ?? 0, 'the config cache was left stale after an aborted run');
     }
 
+    public function testThePingCarriesYesterdaysPixelEventCounts(): void
+    {
+        $this->pixelEvents = $this->createMock(PixelEventReport::class);
+        $this->pixelEvents->method('forStore')->with(self::STORE_ID)->willReturn([
+            'px_store_id' => self::STORE_ID,
+            'px_day' => '2026-12-20',
+            'px_add_to_cart_recorded' => 41,
+            'px_checkout_started_rendered' => 9,
+            'px_purchased_rendered' => 6,
+        ]);
+        $this->pixelEvents->expects($this->once())->method('purge');
+        $beacon = $this->makeBeacon('ebz_live', false, 99);
+
+        $this->client->expects($this->once())
+            ->method('ping')
+            ->with(
+                'ebz_live',
+                $this->callback(function ($body) {
+                    return $body['px_store_id'] === self::STORE_ID
+                        && $body['px_day'] === '2026-12-20'
+                        && $body['px_add_to_cart_recorded'] === 41
+                        && $body['px_checkout_started_rendered'] === 9
+                        && $body['px_purchased_rendered'] === 6
+                        && $body['cfg_active'] === true;
+                })
+            )
+            ->willReturn(new Response(Response::OK, 200, ['notifications' => 0]));
+
+        $beacon->execute();
+    }
+
+    public function testAFailingPixelReportNeverCostsThePing(): void
+    {
+        $this->pixelEvents = $this->createMock(PixelEventReport::class);
+        $this->pixelEvents->method('forStore')->willThrowException(new \RuntimeException('db gone'));
+        $this->pixelEvents->method('purge')->willThrowException(new \RuntimeException('db gone'));
+        $beacon = $this->makeBeacon('ebz_live', false, 99);
+
+        $this->client->expects($this->once())
+            ->method('ping')
+            ->with(
+                'ebz_live',
+                $this->callback(function ($body) {
+                    return !array_key_exists('px_day', $body) && !array_key_exists('px_store_id', $body)
+                        && $body['cfg_active'] === true;
+                })
+            )
+            ->willReturn(new Response(Response::OK, 200, ['notifications' => 0]));
+
+        $beacon->execute();
+    }
 }

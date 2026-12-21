@@ -13,6 +13,7 @@ namespace Ebizmarts\MailChimp\Test\Unit\Block\Pixel;
 
 use Ebizmarts\MailChimp\Block\Pixel\Checkout;
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
+use Ebizmarts\MailChimp\Model\Pixel\EventCounter;
 use Ebizmarts\MailChimp\Model\Product\LeafProductIdResolver;
 use Magento\Catalog\Model\Product;
 use Magento\Checkout\Model\Session as CheckoutSession;
@@ -141,7 +142,13 @@ class CheckoutTest extends TestCase
 
         $helper = $this->createMock(MailChimpHelper::class);
 
-        return new Checkout($context, $helper, $checkoutSession, new LeafProductIdResolver());
+        return new Checkout(
+            $context,
+            $helper,
+            $checkoutSession,
+            new LeafProductIdResolver(),
+            $this->createMock(EventCounter::class)
+        );
     }
 
     public function testGetCheckoutDataStructure(): void
