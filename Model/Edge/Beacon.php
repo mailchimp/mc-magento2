@@ -79,6 +79,11 @@ class Beacon
     private $serviceStatus;
 
     /**
+     * @var PixelEventReport
+     */
+    private $pixelEvents;
+
+    /**
      * @var bool the cron slot has been settled for this process
      */
     private $slotClaimed = false;
@@ -97,6 +102,7 @@ class Beacon
      * @param ProductMetadataInterface $productMetadata
      * @param ScopeConfigInterface     $scopeConfig
      * @param ServiceStatus|null       $serviceStatus
+     * @param PixelEventReport|null    $pixelEvents
      */
     public function __construct(
         StoreManagerInterface $storeManager,
@@ -107,7 +113,8 @@ class Beacon
         NotificationDelivery $notifications,
         ProductMetadataInterface $productMetadata,
         ScopeConfigInterface $scopeConfig,
-        ?ServiceStatus $serviceStatus = null
+        ?ServiceStatus $serviceStatus = null,
+        ?PixelEventReport $pixelEvents = null
     ) {
         $this->storeManager    = $storeManager;
         $this->helper          = $helper;
@@ -119,6 +126,8 @@ class Beacon
         $this->scopeConfig     = $scopeConfig;
         $this->serviceStatus   = $serviceStatus
             ?: \Magento\Framework\App\ObjectManager::getInstance()->get(ServiceStatus::class);
+        $this->pixelEvents     = $pixelEvents
+            ?: \Magento\Framework\App\ObjectManager::getInstance()->get(PixelEventReport::class);
     }
 
     /**
@@ -131,6 +140,7 @@ class Beacon
     public function execute()
     {
         try {
+            $this->purgePixelEvents();
             foreach ($this->storeManager->getStores() as $store) {
                 $storeId = (int)$store->getId();
 
@@ -171,6 +181,40 @@ class Beacon
      * @param  string $storeUrl
      * @return void
      */
+    /**
+     * Yesterday's Pixel event counts, or nothing. A failure to read them must
+     * never cost the store view its status report.
+     *
+     * @param  int $storeId
+     * @return array
+     */
+    private function pixelEventFields($storeId)
+    {
+        try {
+            $fields = $this->pixelEvents->forStore($storeId);
+
+            return is_array($fields) ? $fields : [];
+        } catch (\Throwable $e) {
+            $this->helper->log('Edge beacon could not read the Pixel event counts for store ' . $storeId
+                . ': ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    /**
+     * Once per run, for every store view.
+     *
+     * @return void
+     */
+    private function purgePixelEvents()
+    {
+        try {
+            $this->pixelEvents->purge();
+        } catch (\Throwable $e) {
+            $this->helper->log('Edge beacon could not purge old Pixel event counts: ' . $e->getMessage());
+        }
+    }
+
     private function processStore($storeId, $storeUrl)
     {
         $token = (string)$this->helper->getConfigValue(MailChimpHelper::XML_EDGE_TOKEN, $storeId);
@@ -256,7 +300,8 @@ class Beacon
             $this->versionBlock(),
             $this->statusIdentity($storeId),
             $this->signals->forStore($storeId),
-            $this->config->forStore($storeId)
+            $this->config->forStore($storeId),
+            $this->pixelEventFields($storeId)
         );
 
         // Two-step ack, opportunistic: the service acknowledges each uid

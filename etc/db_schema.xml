@@ -154,4 +154,22 @@
             <column name="id"/>
         </constraint>
     </table>
+    <table name="mailchimp_pixel_event_daily" resource="default" engine="innodb"
+           comment="Pixel events the store prepared, per store view and day, for the daily report">
+        <column xsi:type="smallint" name="store_id" unsigned="true" nullable="false" comment="Store view"/>
+        <column xsi:type="date" name="day" nullable="false" comment="Day in the store view time zone"/>
+        <column xsi:type="int" name="add_to_cart" unsigned="true" nullable="false" default="0"
+                comment="Cart adds recorded"/>
+        <column xsi:type="int" name="checkout_started" unsigned="true" nullable="false" default="0"
+                comment="Checkout Pixel block renders"/>
+        <column xsi:type="int" name="purchased" unsigned="true" nullable="false" default="0"
+                comment="Order success Pixel block renders"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="store_id"/>
+            <column name="day"/>
+        </constraint>
+        <index referenceId="MAILCHIMP_PIXEL_EVENT_DAILY_DAY" indexType="btree">
+            <column name="day"/>
+        </index>
+    </table>
 </schema>

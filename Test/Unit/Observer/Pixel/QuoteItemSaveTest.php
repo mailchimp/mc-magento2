@@ -15,6 +15,7 @@ use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Pixel\AddToCartPayload;
 use Ebizmarts\MailChimp\Model\Pixel\AddToCartQueue;
 use Ebizmarts\MailChimp\Model\Pixel\AfterCommit;
+use Ebizmarts\MailChimp\Model\Pixel\EventCounter;
 use Ebizmarts\MailChimp\Model\Plugin\Pixel\ReconfiguredCartLine;
 use Ebizmarts\MailChimp\Observer\Pixel\QuoteItemSave;
 use Ebizmarts\MailChimp\Observer\Pixel\QuoteMerge;
@@ -60,8 +61,14 @@ class QuoteItemSaveTest extends TestCase
      */
     private $observer;
 
+    /**
+     * @var EventCounter|\PHPUnit\Framework\MockObject\MockObject
+     */
+    private $counter;
+
     protected function setUp(): void
     {
+        $this->counter = $this->createMock(EventCounter::class);
         $this->queue = $this->createMock(AddToCartQueue::class);
         $this->payload = $this->createMock(AddToCartPayload::class);
         $this->payload->method('build')->willReturnCallback(function ($item, $added, $quoteId) {
@@ -90,7 +97,8 @@ class QuoteItemSaveTest extends TestCase
             $this->payload,
             $this->queue,
             $afterCommit,
-            $this->createMock(LoggerInterface::class)
+            $this->createMock(LoggerInterface::class),
+            $this->counter
         );
     }
 
@@ -285,5 +293,43 @@ class QuoteItemSaveTest extends TestCase
         $this->queue->method('push')->willThrowException(new \RuntimeException('session gone'));
         $this->save($this->item(5, 1));
         $this->addToAssertionCount(1);
+    }
+
+    public function testEveryAddIsCountedEvenWithThePixelOff()
+    {
+        $helper = $this->createMock(MailChimpHelper::class);
+        $helper->method('isPixelEnabled')->willReturn(false);
+        $observer = $this->makeObserver($helper);
+        $this->counter->expects($this->exactly(2))->method('count')->with(EventCounter::ADD_TO_CART, 1);
+
+        $observer->execute(new Observer(['event' => new Event(['item' => $this->item(5, 1)])]));
+        $observer->execute(new Observer(['event' => new Event(['item' => $this->item(6, 4, 1)])]));
+    }
+
+    public function testASaveThatAddsNothingIsNotCounted()
+    {
+        $this->counter->expects($this->never())->method('count');
+        $merged = $this->item(8, 1);
+        $merged->setData(QuoteMerge::MERGED_FLAG, true);
+
+        $this->save($this->item(5, 2, 2));
+        $this->save($merged);
+    }
+
+    public function testTheAddIsCountedOnlyOnceTheCartHasCommitted()
+    {
+        $this->runNow = false;
+        $counted = 0;
+        $this->counter->method('count')->willReturnCallback(function () use (&$counted) {
+            $counted++;
+        });
+
+        $this->save($this->item(5, 1));
+        $this->assertSame(0, $counted, 'nothing written inside the cart transaction');
+
+        foreach ($this->pending as $callback) {
+            $callback();
+        }
+        $this->assertSame(1, $counted);
     }
 }
