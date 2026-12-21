@@ -81,6 +81,8 @@ class Script extends Template
             'websiteId'       => $this->helper->getWebsiteId($storeId),
             'restrictionMode' => $restrictionMode,
             'currencyCode'    => $this->_storeManager->getStore()->getCurrentCurrencyCode(),
+            // Where cart-actions.js collects the adds the server recorded.
+            'atcUrl'          => $this->getUrl('mailchimp/pixel/atc'),
         ];
     }
 

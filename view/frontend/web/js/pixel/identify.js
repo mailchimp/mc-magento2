@@ -12,8 +12,10 @@
  */
 (function () {
     'use strict';
-    var POLL_INTERVAL_MS = 100;
-    var POLL_MAX_ATTEMPTS = 100;
+    // A track() made before the SDK is ready is dropped silently, so wait as
+    // long as the consent loader may still start it (~30 min, bounded).
+    var POLL_INTERVAL_MS = 500;
+    var POLL_MAX_ATTEMPTS = 3600;
     var POST_READY_GRACE_MS = 1000;
     var INPUT_DEBOUNCE_MS = 1500;
     var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -28,13 +30,19 @@
             && window.$mcSite.pixel.api && typeof window.$mcSite.pixel.api.identify === 'function');
     }
 
-    function whenPixelReady(cb) {
+    function whenPixelReady(cb, onGiveUp) {
         var fire = function () { setTimeout(cb, POST_READY_GRACE_MS); };
         if (isPixelReady()) { fire(); return; }
         var attempts = 0;
         var iv = setInterval(function () {
             attempts++;
-            if (isPixelReady()) { clearInterval(iv); fire(); } else if (attempts > POLL_MAX_ATTEMPTS) { clearInterval(iv); }
+            if (isPixelReady()) {
+                clearInterval(iv);
+                fire();
+            } else if (attempts > POLL_MAX_ATTEMPTS) {
+                clearInterval(iv);
+                if (onGiveUp) { onGiveUp(); }
+            }
         }, POLL_INTERVAL_MS);
     }
 
@@ -54,19 +62,28 @@
         if (!rawEmail || typeof rawEmail !== 'string') { return; }
         var email = rawEmail.toLowerCase().trim();
         if (!isCompleteEmail(email)) { return; }
+        // 'pending' while waiting for the SDK, 'sent' once it took the email.
+        // Marked sent only then: if the SDK never starts on this page, a later
+        // blur or page can still identify the shopper.
         if (firedEmails[email]) { return; }
-        firedEmails[email] = true;
+        firedEmails[email] = 'pending';
+        var forget = function () { delete firedEmails[email]; };
         whenPixelReady(function () {
-            try {
-                sha256Hex(email).then(function (hex) {
-                    window.$mcSite.pixel.api.identify({ type: 'EMAIL_SHA256', value: hex });
-                }).catch(function () {
-                    window.$mcSite.pixel.api.identify({ type: 'EMAIL', value: email });
-                });
-            } catch (e) {
-                try { window.$mcSite.pixel.api.identify({ type: 'EMAIL', value: email }); } catch (ee) {}
-            }
-        });
+            // The plain email is only the fallback for hashing being
+            // unavailable, not for a failed identify() call.
+            sha256Hex(email).then(function (hex) {
+                return { type: 'EMAIL_SHA256', value: hex };
+            }, function () {
+                return { type: 'EMAIL', value: email };
+            }).then(function (identity) {
+                try {
+                    window.$mcSite.pixel.api.identify(identity);
+                    firedEmails[email] = 'sent';
+                } catch (e) {
+                    forget();
+                }
+            });
+        }, forget);
     }
 
     function readIdentityIsland() {

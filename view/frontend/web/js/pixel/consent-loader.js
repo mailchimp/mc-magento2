@@ -29,6 +29,22 @@
  *
  * Loaded via <script src="…/js/pixel/consent-loader.js"> from script.phtml —
  * served from our own domain, always CSP-whitelisted.
+ *
+ * Starting the SDK where inline scripts are refused:
+ *   Mailchimp's loader starts the SDK with an inline <script type="module">
+ *   that imports it and assigns it to $mcSite.pixel.api. Where the page's
+ *   Content Security Policy is enforced (the Magento 2.4.7+ checkout) that
+ *   inline script is refused unless its exact hash is allow-listed, and the
+ *   hash changes with every SDK version. Then $mcSite.pixel.installed never
+ *   becomes true and no event is sent from that page. startSdk() does the same
+ *   two steps from this file, which the policy allows:
+ *   • it waits (bounded) for the setter Mailchimp's loader defines on
+ *     $mcSite.pixel.api. That setter is only defined inside Mailchimp's own
+ *     consent gate: no setter, no consent, nothing imported;
+ *   • it gives Mailchimp's inline script a few seconds first, and checks again
+ *     before importing and before assigning, so the SDK never starts twice;
+ *   • it only imports from Mailchimp's SDK host and a plain x.y.z version;
+ *   • it fails silently.
  */
 (function () {
     'use strict';
@@ -37,6 +53,12 @@
     var POLL_MAX_ATTEMPTS = 1800; // ~30 minutes
     var MCJS_SCRIPT_ID    = 'mcjs';
     var CONFIG_ISLAND_ID  = 'mc-pixel-config';
+
+    var SDK_HOST                 = 'mcjs.prd.a.intuit.com';
+    var SDK_VERSION_RE           = /^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$/;
+    var SETTER_POLL_INTERVAL_MS  = 500;
+    var SETTER_POLL_MAX_ATTEMPTS = 3600; // ~30 minutes, like the consent poll
+    var INLINE_GRACE_MS          = 3000;
 
     // -------------------------------------------------------------------------
     // Config island
@@ -120,6 +142,128 @@
     }
 
     // -------------------------------------------------------------------------
+    // SDK start without Mailchimp's inline script (see the header)
+    // -------------------------------------------------------------------------
+
+    function getPixel() {
+        return (window.$mcSite && window.$mcSite.pixel) || null;
+    }
+
+    // Started, or at least assigned, by Mailchimp's own script or anyone else.
+    // A getter that throws counts as assigned, so we stay out of the way.
+    function isStartedOrAssigned(pixel) {
+        if (pixel.installed === true) {
+            return true;
+        }
+        try {
+            return !!pixel.api;
+        } catch (e) {
+            return true;
+        }
+    }
+
+    function hasApiSetter(pixel) {
+        try {
+            var d = Object.getOwnPropertyDescriptor(pixel, 'api');
+            return !!(d && typeof d.set === 'function');
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // Only from values that pass strict validation; '' means import nothing.
+    function buildSdkUrl(settings) {
+        if (!settings || settings.domain !== SDK_HOST) {
+            return '';
+        }
+        if (typeof settings.version !== 'string' || !SDK_VERSION_RE.test(settings.version)) {
+            return '';
+        }
+        return 'https://' + SDK_HOST + '/assets/pixel-reporting-sdk/' + settings.version + '/pixel-reporting-sdk.js';
+    }
+
+    function assignSdk(pixel) {
+        if (isStartedOrAssigned(pixel)) {
+            return; // Mailchimp's inline script ran during the grace period.
+        }
+        var url = buildSdkUrl(pixel.settings);
+        if (url === '') {
+            return;
+        }
+        var pending;
+        try {
+            // A dynamic import is allowed in a classic script, and the policy
+            // allows the SDK host.
+            pending = import(url);
+        } catch (e) {
+            return;
+        }
+        Promise.resolve(pending).then(function (module) {
+            // The inline script may have finished while the import was in flight.
+            if (isStartedOrAssigned(pixel) || !module || !module.default) {
+                return;
+            }
+            pixel.api = module.default;
+        }).catch(function () {});
+    }
+
+    function startSdk() {
+        var attempts = 0;
+        var timer = null;
+        var check = function () {
+            var pixel = getPixel();
+            if (pixel && isStartedOrAssigned(pixel)) {
+                return true;
+            }
+            if (pixel && hasApiSetter(pixel)) {
+                setTimeout(function () {
+                    try {
+                        assignSdk(pixel);
+                    } catch (e) {}
+                }, INLINE_GRACE_MS);
+                return true;
+            }
+            return false;
+        };
+        if (check()) {
+            return;
+        }
+        timer = setInterval(function () {
+            attempts++;
+            try {
+                if (check() || attempts >= SETTER_POLL_MAX_ATTEMPTS) {
+                    clearInterval(timer);
+                }
+            } catch (e) {
+                clearInterval(timer);
+            }
+        }, SETTER_POLL_INTERVAL_MS);
+    }
+
+    // The loader file can render twice on one page (a Luma layout and its
+    // Hyvä twin); only the first copy starts anything.
+    function claimForPage(key) {
+        try {
+            var ns = window.EbizmartsMcPixel = window.EbizmartsMcPixel || {};
+            ns.pageClaims = ns.pageClaims || {};
+            if (ns.pageClaims[key]) {
+                return false;
+            }
+            ns.pageClaims[key] = true;
+            return true;
+        } catch (e) {
+            return true;
+        }
+    }
+
+    function injectAndStart(scriptUrl) {
+        injectPixel(scriptUrl);
+        if (claimForPage('sdk-start')) {
+            startSdk();
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Main
     // -------------------------------------------------------------------------
 
@@ -129,7 +273,7 @@
     }
 
     if (isConsentGranted(config)) {
-        injectPixel(config.scriptUrl);
+        injectAndStart(config.scriptUrl);
         return;
     }
 
@@ -139,7 +283,7 @@
         attempts++;
         if (isConsentGranted(config)) {
             clearInterval(pollTimer);
-            injectPixel(config.scriptUrl);
+            injectAndStart(config.scriptUrl);
         } else if (attempts >= POLL_MAX_ATTEMPTS) {
             clearInterval(pollTimer);
         }
