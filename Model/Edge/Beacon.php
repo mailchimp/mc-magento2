@@ -175,13 +175,6 @@ class Beacon
     }
 
     /**
-     * Register when there is no token, then ping regardless.
-     *
-     * @param  int    $storeId
-     * @param  string $storeUrl
-     * @return void
-     */
-    /**
      * Yesterday's Pixel event counts, or nothing. A failure to read them must
      * never cost the store view its status report.
      *
@@ -215,6 +208,13 @@ class Beacon
         }
     }
 
+    /**
+     * Register when there is no token, then ping regardless.
+     *
+     * @param  int    $storeId
+     * @param  string $storeUrl
+     * @return void
+     */
     private function processStore($storeId, $storeUrl)
     {
         $token = (string)$this->helper->getConfigValue(MailChimpHelper::XML_EDGE_TOKEN, $storeId);

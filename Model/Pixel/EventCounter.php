@@ -29,6 +29,11 @@ use Psr\Log\LoggerInterface;
  * Pixel off, so counting there costs one small write and changes nothing.
  *
  * The day is the store view's own, from its configured time zone.
+ *
+ * Write outside any open transaction: inside one, the day's row stays locked
+ * until that transaction commits, and every other count for the store view
+ * waits behind it. A cart add is counted from a commit callback for that
+ * reason ({@see AfterCommit}).
  */
 class EventCounter
 {
