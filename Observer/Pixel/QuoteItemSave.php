@@ -13,7 +13,9 @@ namespace Ebizmarts\MailChimp\Observer\Pixel;
 
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Pixel\AddToCartPayload;
+use Ebizmarts\MailChimp\Model\Pixel\AfterCommit;
 use Ebizmarts\MailChimp\Model\Pixel\AddToCartQueue;
+use Ebizmarts\MailChimp\Model\Plugin\Pixel\ReconfiguredCartLine;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Quote\Model\Quote\Item as QuoteItem;
@@ -31,8 +33,14 @@ use Psr\Log\LoggerInterface;
  *    product already in the cart lands here, because Magento raises the
  *    existing line;
  *  - nothing for the same or a lower quantity, a deleted line, the child line
- *    of a configurable (its parent carries the product), or a line flagged by
- *    {@see QuoteMerge} during a login.
+ *    of a configurable (its parent carries the product), a line flagged by
+ *    {@see QuoteMerge} during a login, or a line flagged by
+ *    {@see \Ebizmarts\MailChimp\Model\Plugin\Pixel\ReconfiguredCartLine}
+ *    after the shopper changed its options.
+ *
+ * The add is worked out when the line is saved, from what was loaded, and
+ * queued once the cart has committed ({@see AfterCommit}), so a cart write
+ * that rolls back reports nothing.
  *
  * Magento can save one line more than once in a request; it is reported once.
  */
@@ -59,6 +67,11 @@ class QuoteItemSave implements ObserverInterface
     private $queue;
 
     /**
+     * @var AfterCommit
+     */
+    private $afterCommit;
+
+    /**
      * @var LoggerInterface
      */
     private $logger;
@@ -74,17 +87,20 @@ class QuoteItemSave implements ObserverInterface
      * @param MailChimpHelper  $helper
      * @param AddToCartPayload $payload
      * @param AddToCartQueue   $queue
+     * @param AfterCommit      $afterCommit
      * @param LoggerInterface  $logger
      */
     public function __construct(
         MailChimpHelper $helper,
         AddToCartPayload $payload,
         AddToCartQueue $queue,
+        AfterCommit $afterCommit,
         LoggerInterface $logger
     ) {
         $this->helper = $helper;
         $this->payload = $payload;
         $this->queue = $queue;
+        $this->afterCommit = $afterCommit;
         $this->logger = $logger;
     }
 
@@ -104,7 +120,8 @@ class QuoteItemSave implements ObserverInterface
                 return;
             }
             if ($item->isDeleted() || $item->getParentItemId() || $item->getParentItem()
-                || $item->getData(QuoteMerge::MERGED_FLAG)) {
+                || $item->getData(QuoteMerge::MERGED_FLAG)
+                || $item->getData(ReconfiguredCartLine::RECONFIGURED_FLAG)) {
                 return;
             }
             $added = $this->addedQuantity($item);
@@ -121,7 +138,15 @@ class QuoteItemSave implements ObserverInterface
             if ($quoteId <= 0) {
                 return;
             }
-            $this->queue->push($this->payload->build($item, $added, $quoteId));
+            // Built now, while the line still holds what this save wrote.
+            $payload = $this->payload->build($item, $added, $quoteId);
+            $this->afterCommit->run(function () use ($payload, $storeId) {
+                try {
+                    $this->queue->push($payload, $storeId);
+                } catch (\Throwable $e) {
+                    $this->logger->warning('Mailchimp Pixel: could not queue a cart add', ['exception' => $e]);
+                }
+            });
         } catch (\Throwable $e) {
             // Never break a cart write over the Pixel.
             $this->logger->warning('Mailchimp Pixel: could not record a cart add', ['exception' => $e]);

@@ -7,7 +7,8 @@
  * longer compares cart snapshots, which re-sent the whole cart on page loads.
  *
  * It asks the server only when the server said something is waiting: a queued
- * add sets the `mailchimp_pixel_pending` cookie, and the drain clears it.
+ * add sets the `mailchimp_pixel_pending` cookie, and the drain clears it once
+ * no add is left waiting.
  *   - On page load, for an add that redirected (the add-to-cart form, the cart
  *     page's update).
  *   - After any AJAX or fetch request on the page, for adds made without a
@@ -21,6 +22,10 @@
 
     var CONFIG_ISLAND_ID = 'mc-pixel-config';
     var PENDING_COOKIE = 'mailchimp_pixel_pending';
+    // Ids of adds already sent, shared by the shopper's tabs. Without session
+    // locking two tabs can drain the same adds; the second one skips them.
+    var SENT_KEY = 'mailchimp_pixel_sent_adds';
+    var SENT_MAX = 100;
     var DEBOUNCE_MS = 600;
     // A track() made before the SDK is ready is dropped silently, so wait as
     // long as the consent loader may still start it (~30 min, bounded).
@@ -103,13 +108,38 @@
         return !/^(?:cart|onepage\/success)(?:\/|$)/.test(match[1] || '');
     }
 
-    function send(adds) {
-        if (!Array.isArray(adds)) {
+    function readSent() {
+        try {
+            var list = JSON.parse(window.localStorage.getItem(SENT_KEY) || '[]');
+            return Array.isArray(list) ? list : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function writeSent(list) {
+        try {
+            window.localStorage.setItem(SENT_KEY, JSON.stringify(list.slice(-SENT_MAX)));
+        } catch (e) {}
+    }
+
+    // Each entry is {id, add}: `add` is the event payload, `id` the queue
+    // entry's id, remembered so the same add is never sent twice.
+    function send(entries) {
+        if (!Array.isArray(entries)) {
             return;
         }
-        for (var i = 0; i < adds.length; i++) {
+        for (var i = 0; i < entries.length; i++) {
+            var entry = entries[i];
+            // Read again per entry: another tab may have just sent it.
+            var sent = readSent();
+            if (!entry || typeof entry.id !== 'string' || !entry.add || sent.indexOf(entry.id) !== -1) {
+                continue;
+            }
+            sent.push(entry.id);
+            writeSent(sent);
             try {
-                window.$mcSite.pixel.api.track('PRODUCT_ADDED_TO_CART', adds[i]);
+                window.$mcSite.pixel.api.track('PRODUCT_ADDED_TO_CART', entry.add);
             } catch (e) {}
         }
     }

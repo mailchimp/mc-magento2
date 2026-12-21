@@ -35,13 +35,13 @@ class AddToCartPayloadTest extends TestCase
         return new AddToCartPayload($resolver, $storeManager);
     }
 
-    private function item()
+    private function item(array $images = ['image' => '/m/b/bag.jpg'])
     {
         $product = $this->getMockBuilder(Product::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getProductUrl', 'getImage'])
+            ->onlyMethods(['getProductUrl'])
             ->getMock();
-        $product->method('getImage')->willReturn('/m/b/bag.jpg');
+        $product->setData($images);
         $product->method('getProductUrl')->willReturn('https://shop.test/bag.html');
 
         $item = $this->getMockBuilder(QuoteItem::class)
@@ -80,6 +80,36 @@ class AddToCartPayloadTest extends TestCase
             ],
             'cartId' => '77',
         ], $payload);
+    }
+
+    public function testWithoutTheBaseImageTheThumbnailIsUsed()
+    {
+        // As loaded with the cart's lines: no `image`, only the cart's attributes.
+        $item = $this->item(['thumbnail' => '/m/b/bag-thumb.jpg', 'small_image' => '/m/b/bag-small.jpg']);
+        $payload = $this->builder(41)->build($item, 1.0, 77);
+
+        $this->assertSame(
+            'https://shop.test/media/catalog/product/m/b/bag-thumb.jpg',
+            $payload['product']['item']['imageUrl']
+        );
+    }
+
+    public function testThenTheSmallImage()
+    {
+        $item = $this->item(['image' => 'no_selection', 'thumbnail' => '', 'small_image' => '/m/b/bag-small.jpg']);
+        $payload = $this->builder(41)->build($item, 1.0, 77);
+
+        $this->assertSame(
+            'https://shop.test/media/catalog/product/m/b/bag-small.jpg',
+            $payload['product']['item']['imageUrl']
+        );
+    }
+
+    public function testNoImageAtAllSendsAnEmptyUrl()
+    {
+        $payload = $this->builder(41)->build($this->item([]), 1.0, 77);
+
+        $this->assertSame('', $payload['product']['item']['imageUrl']);
     }
 
     public function testADecimalQuantityIsKept()

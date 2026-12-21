@@ -65,8 +65,8 @@ class AddToCartPayload
         $productUrl = '';
         $product = $item->getProduct();
         if ($product) {
-            $image = $product->getImage();
-            if ($image && $image !== 'no_selection') {
+            $image = $this->imagePath($product);
+            if ($image !== '') {
                 $imageUrl = $store->getBaseUrl(UrlInterface::URL_TYPE_MEDIA) . 'catalog/product' . $image;
             }
             $productUrl = (string)$product->getProductUrl();
@@ -92,6 +92,27 @@ class AddToCartPayload
             ],
             'cartId' => (string)$quoteId,
         ];
+    }
+
+    /**
+     * The base image, or the thumbnail or small image when the product was
+     * loaded without it. Products loaded with the cart's lines (a quantity
+     * change on the cart page) carry only the attributes the cart needs,
+     * which include `thumbnail` and `small_image` but not `image`.
+     *
+     * @param  \Magento\Catalog\Model\Product $product
+     * @return string
+     */
+    private function imagePath($product)
+    {
+        foreach (['image', 'thumbnail', 'small_image'] as $attribute) {
+            $value = $product->getData($attribute);
+            if (is_string($value) && $value !== '' && $value !== 'no_selection') {
+                return $value;
+            }
+        }
+
+        return '';
     }
 
     /**

@@ -24,6 +24,20 @@ use Magento\Framework\Stdlib\CookieManagerInterface;
  * contents, so a reload, a login or an expired cart section can no longer
  * re-report lines already in the cart.
  *
+ * Every entry carries:
+ *  - the store view it was recorded on. Store views on one domain share the
+ *    checkout session, and an add belongs to the Mailchimp site of the store
+ *    view it happened on, so a drain only hands out the current store view's
+ *    adds and leaves the others for their own store view;
+ *  - when it was recorded. An add older than an hour is dropped rather than
+ *    sent late with a cart id that may no longer be current;
+ *  - a random id, which the script remembers once sent. Without session
+ *    locking (Redis with `disable_locking`), two tabs draining at once can
+ *    both read the same entries; the id keeps the second copy from being
+ *    sent. An add saved at the very moment of a drain can still be lost
+ *    there, since the last session write wins: the queue relies on session
+ *    locking to be exact.
+ *
  * A queued add also sets a small cookie the script can read, so it only asks
  * the server when something is waiting. The cookie holds no data, only "1".
  */
@@ -41,7 +55,8 @@ class AddToCartQueue
 
     /**
      * Long enough to survive the redirect after an add and a slow next page;
-     * an add older than that is not worth sending late.
+     * an add older than that is not worth sending late. Used both for the
+     * cookie and for the entries themselves.
      */
     const PENDING_COOKIE_SECONDS = 3600;
 
@@ -77,12 +92,18 @@ class AddToCartQueue
 
     /**
      * @param  array $payload
+     * @param  int   $storeId
      * @return void
      */
-    public function push(array $payload)
+    public function push(array $payload, $storeId)
     {
         $queue = $this->read();
-        $queue[] = $payload;
+        $queue[] = [
+            'id'       => bin2hex(random_bytes(8)),
+            'store_id' => (int)$storeId,
+            'at'       => $this->now(),
+            'payload'  => $payload,
+        ];
         if (count($queue) > self::MAX_QUEUED) {
             $queue = array_slice($queue, -self::MAX_QUEUED);
         }
@@ -97,19 +118,48 @@ class AddToCartQueue
     }
 
     /**
-     * Hands out every queued add and empties the queue.
+     * Hands out the store view's queued adds and removes them from the queue,
+     * along with any add too old to send. Adds of other store views stay, and
+     * so does the cookie while any remain.
      *
-     * @return array
+     * @param  int $storeId
+     * @return array list of ['id' => string, 'add' => payload]
      */
-    public function drain()
+    public function drain($storeId)
     {
-        $queue = $this->read();
-        $this->checkoutSession->unsetData(self::SESSION_KEY);
+        $storeId = (int)$storeId;
+        $oldest = $this->now() - self::PENDING_COOKIE_SECONDS;
 
-        $metadata = $this->cookieMetadataFactory->createPublicCookieMetadata()->setPath('/');
-        $this->cookieManager->deleteCookie(self::PENDING_COOKIE, $metadata);
+        $mine = [];
+        $others = [];
+        foreach ($this->read() as $entry) {
+            if ($entry['at'] < $oldest) {
+                continue;
+            }
+            if ($entry['store_id'] === $storeId) {
+                $mine[] = ['id' => $entry['id'], 'add' => $entry['payload']];
+            } else {
+                $others[] = $entry;
+            }
+        }
 
-        return $queue;
+        if ($others) {
+            $this->checkoutSession->setData(self::SESSION_KEY, $others);
+        } else {
+            $this->checkoutSession->unsetData(self::SESSION_KEY);
+            $metadata = $this->cookieMetadataFactory->createPublicCookieMetadata()->setPath('/');
+            $this->cookieManager->deleteCookie(self::PENDING_COOKIE, $metadata);
+        }
+
+        return $mine;
+    }
+
+    /**
+     * @return int
+     */
+    protected function now()
+    {
+        return time();
     }
 
     /**
@@ -123,9 +173,12 @@ class AddToCartQueue
         }
 
         $queue = [];
-        foreach ($raw as $payload) {
-            if (is_array($payload) && isset($payload['product'])) {
-                $queue[] = $payload;
+        foreach ($raw as $entry) {
+            if (is_array($entry) && isset($entry['id'], $entry['store_id'], $entry['at'], $entry['payload'])
+                && is_array($entry['payload'])) {
+                $entry['store_id'] = (int)$entry['store_id'];
+                $entry['at'] = (int)$entry['at'];
+                $queue[] = $entry;
             }
         }
 

@@ -62,9 +62,10 @@ class AtcTest extends TestCase
 
     public function testTheQueuedAddsAreHandedOutAndNeverCached()
     {
-        $adds = [['product' => ['quantity' => 1], 'cartId' => '7']];
+        $adds = [['id' => 'abc', 'add' => ['product' => ['quantity' => 1], 'cartId' => '7']]];
         $queue = $this->createMock(AddToCartQueue::class);
-        $queue->expects($this->once())->method('drain')->willReturn($adds);
+        // Only the current store view's adds.
+        $queue->expects($this->once())->method('drain')->with(1)->willReturn($adds);
 
         $this->drainWith(true, $queue);
 
@@ -75,7 +76,8 @@ class AtcTest extends TestCase
     public function testWithThePixelOffTheQueueIsEmptiedAndNothingIsSent()
     {
         $queue = $this->createMock(AddToCartQueue::class);
-        $queue->expects($this->once())->method('drain')->willReturn([['product' => [], 'cartId' => '7']]);
+        $queue->expects($this->once())->method('drain')->with(1)
+            ->willReturn([['id' => 'abc', 'add' => ['product' => [], 'cartId' => '7']]]);
 
         $this->drainWith(false, $queue);
 

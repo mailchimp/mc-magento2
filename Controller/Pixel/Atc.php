@@ -20,7 +20,9 @@ use Psr\Log\LoggerInterface;
 
 /**
  * GET mailchimp/pixel/atc: hands the storefront script the cart adds recorded
- * since it last asked, and empties the queue, so each add is sent once.
+ * on this store view since it last asked, and removes them from the queue, so
+ * each add is sent once. Each comes as `{id, add}`: the script sends `add` and
+ * remembers `id`.
  *
  * The answer is per shopper and changes on every call, so it must never be
  * cached by the full-page cache, Varnish or the browser.
@@ -84,10 +86,12 @@ class Atc implements HttpGetActionInterface
 
         $adds = [];
         try {
+            // Only this store view's adds: store views on one domain share
+            // the session, and each add belongs to its own store view's site.
             // Drained either way, so adds queued before the Pixel was turned
             // off are never sent after it.
-            $adds = $this->queue->drain();
             $storeId = (int)$this->storeManager->getStore()->getId();
+            $adds = $this->queue->drain($storeId);
             if (!$this->helper->isPixelEnabled($storeId)) {
                 $adds = [];
             }

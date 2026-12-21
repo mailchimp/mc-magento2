@@ -14,6 +14,8 @@ namespace Ebizmarts\MailChimp\Test\Unit\Observer\Pixel;
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Pixel\AddToCartPayload;
 use Ebizmarts\MailChimp\Model\Pixel\AddToCartQueue;
+use Ebizmarts\MailChimp\Model\Pixel\AfterCommit;
+use Ebizmarts\MailChimp\Model\Plugin\Pixel\ReconfiguredCartLine;
 use Ebizmarts\MailChimp\Observer\Pixel\QuoteItemSave;
 use Ebizmarts\MailChimp\Observer\Pixel\QuoteMerge;
 use Magento\Framework\Event;
@@ -40,6 +42,20 @@ class QuoteItemSaveTest extends TestCase
     private $helper;
 
     /**
+     * Callbacks waiting for the cart's commit.
+     *
+     * @var callable[]
+     */
+    private $pending = [];
+
+    /**
+     * True: callbacks run at once, as with no transaction open.
+     *
+     * @var bool
+     */
+    private $runNow = true;
+
+    /**
      * @var QuoteItemSave
      */
     private $observer;
@@ -55,10 +71,25 @@ class QuoteItemSaveTest extends TestCase
         $this->helper->method('isPixelEnabled')->willReturn(true);
         $this->helper->method('getPixelScriptUrl')->willReturn('https://chimpstatic.com/mcjs-connected/js/users/x.js');
 
-        $this->observer = new QuoteItemSave(
-            $this->helper,
+        $this->observer = $this->makeObserver($this->helper);
+    }
+
+    private function makeObserver($helper)
+    {
+        $afterCommit = $this->createMock(AfterCommit::class);
+        $afterCommit->method('run')->willReturnCallback(function (callable $callback) {
+            if ($this->runNow) {
+                $callback();
+                return;
+            }
+            $this->pending[] = $callback;
+        });
+
+        return new QuoteItemSave(
+            $helper,
             $this->payload,
             $this->queue,
+            $afterCommit,
             $this->createMock(LoggerInterface::class)
         );
     }
@@ -181,12 +212,7 @@ class QuoteItemSaveTest extends TestCase
     {
         $helper = $this->createMock(MailChimpHelper::class);
         $helper->method('isPixelEnabled')->willReturn(false);
-        $observer = new QuoteItemSave(
-            $helper,
-            $this->payload,
-            $this->queue,
-            $this->createMock(LoggerInterface::class)
-        );
+        $observer = $this->makeObserver($helper);
         $this->queue->expects($this->never())->method('push');
         $observer->execute(new Observer(['event' => new Event(['item' => $this->item(5, 1)])]));
     }
@@ -196,12 +222,7 @@ class QuoteItemSaveTest extends TestCase
         $helper = $this->createMock(MailChimpHelper::class);
         $helper->method('isPixelEnabled')->willReturn(true);
         $helper->method('getPixelScriptUrl')->willReturn('');
-        $observer = new QuoteItemSave(
-            $helper,
-            $this->payload,
-            $this->queue,
-            $this->createMock(LoggerInterface::class)
-        );
+        $observer = $this->makeObserver($helper);
         $this->queue->expects($this->never())->method('push');
         $observer->execute(new Observer(['event' => new Event(['item' => $this->item(5, 1)])]));
     }
@@ -214,6 +235,49 @@ class QuoteItemSaveTest extends TestCase
         });
         $this->save($this->item(5, 1));
         $this->assertSame(['77'], $carts);
+    }
+
+    public function testALineWhoseOptionsChangedIsNotAnAdd()
+    {
+        $this->queue->expects($this->never())->method('push');
+        $line = $this->item(12, 2);
+        $line->setData(ReconfiguredCartLine::RECONFIGURED_FLAG, true);
+        $this->save($line);
+    }
+
+    public function testTheAddIsQueuedOnlyOnceTheCartHasCommitted()
+    {
+        $this->runNow = false;
+        $queued = [];
+        $this->queue->method('push')->willReturnCallback(function ($payload, $storeId) use (&$queued) {
+            $queued[] = [$payload['product']['quantity'], $storeId];
+        });
+
+        $this->save($this->item(5, 2));
+        $this->assertSame([], $queued, 'nothing inside the cart transaction');
+
+        foreach ($this->pending as $callback) {
+            $callback();
+        }
+        $this->assertSame([[2.0, 1]], $queued);
+    }
+
+    public function testTheQuantityIsTakenAtSaveTimeNotAtCommit()
+    {
+        $this->runNow = false;
+        $queued = [];
+        $this->queue->method('push')->willReturnCallback(function ($payload) use (&$queued) {
+            $queued[] = $payload['product']['quantity'];
+        });
+
+        $item = $this->item(5, 5, 2);
+        $this->save($item);
+        // Magento refreshes the loaded data after the save.
+        $item->setOrigData('qty', 5);
+        foreach ($this->pending as $callback) {
+            $callback();
+        }
+        $this->assertSame([3.0], $queued);
     }
 
     public function testAFailureNeverReachesTheCartWrite()

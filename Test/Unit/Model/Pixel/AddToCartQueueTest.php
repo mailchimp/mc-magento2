@@ -62,7 +62,14 @@ class AddToCartQueueTest extends TestCase
         $metadataFactory->method('createPublicCookieMetadata')->willReturn($metadata);
 
         $this->cookies = $this->createMock(CookieManagerInterface::class);
-        $this->queue = new AddToCartQueue($checkoutSession, $this->cookies, $metadataFactory);
+        $this->queue = new class ($checkoutSession, $this->cookies, $metadataFactory) extends AddToCartQueue {
+            public $clock = 1000000;
+
+            protected function now()
+            {
+                return $this->clock;
+            }
+        };
     }
 
     private function add($sku)
@@ -70,13 +77,52 @@ class AddToCartQueueTest extends TestCase
         return ['product' => ['item' => ['sku' => $sku], 'quantity' => 1], 'cartId' => '7'];
     }
 
+    private function skus(array $entries)
+    {
+        return array_map(function ($entry) {
+            return $entry['add']['product']['item']['sku'];
+        }, $entries);
+    }
+
     public function testAddsAreHandedOutOnceInOrder()
     {
-        $this->queue->push($this->add('A'));
-        $this->queue->push($this->add('B'));
+        $this->queue->push($this->add('A'), 1);
+        $this->queue->push($this->add('B'), 1);
 
-        $this->assertSame([$this->add('A'), $this->add('B')], $this->queue->drain());
-        $this->assertSame([], $this->queue->drain());
+        $entries = $this->queue->drain(1);
+        $this->assertSame(['A', 'B'], $this->skus($entries));
+        $this->assertSame($this->add('A'), $entries[0]['add']);
+        $this->assertSame([], $this->queue->drain(1));
+    }
+
+    public function testEveryAddHasItsOwnId()
+    {
+        $this->queue->push($this->add('A'), 1);
+        $this->queue->push($this->add('A'), 1);
+
+        $entries = $this->queue->drain(1);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $entries[0]['id']);
+        $this->assertNotSame($entries[0]['id'], $entries[1]['id']);
+    }
+
+    public function testADrainHandsOutOnlyItsOwnStoreViewsAdds()
+    {
+        $this->queue->push($this->add('A-on-1'), 1);
+        $this->queue->push($this->add('B-on-2'), 2);
+
+        $this->assertSame(['B-on-2'], $this->skus($this->queue->drain(2)));
+        $this->assertSame(['A-on-1'], $this->skus($this->queue->drain(1)));
+    }
+
+    public function testTheCookieStaysWhileAnotherStoreViewHasAddsWaiting()
+    {
+        $this->cookies->expects($this->once())->method('deleteCookie')
+            ->with(AddToCartQueue::PENDING_COOKIE);
+
+        $this->queue->push($this->add('A-on-1'), 1);
+        $this->queue->push($this->add('B-on-2'), 2);
+        $this->queue->drain(2);
+        $this->queue->drain(1);
     }
 
     public function testAQueuedAddMarksItselfPendingAndTheDrainClearsIt()
@@ -86,25 +132,54 @@ class AddToCartQueueTest extends TestCase
         $this->cookies->expects($this->once())->method('deleteCookie')
             ->with(AddToCartQueue::PENDING_COOKIE);
 
-        $this->queue->push($this->add('A'));
-        $this->queue->drain();
+        $this->queue->push($this->add('A'), 1);
+        $this->queue->drain(1);
+    }
+
+    public function testAnAddOlderThanAnHourIsDroppedNotSent()
+    {
+        $this->queue->push($this->add('OLD-on-1'), 1);
+        $this->queue->push($this->add('OLD-on-2'), 2);
+        $this->queue->clock += AddToCartQueue::PENDING_COOKIE_SECONDS + 1;
+        $this->queue->push($this->add('NEW'), 1);
+
+        $this->assertSame(['NEW'], $this->skus($this->queue->drain(1)));
+        // The other store view's stale add went with it.
+        $this->assertSame([], $this->queue->drain(2));
+    }
+
+    public function testAnAddExactlyAnHourOldIsStillSent()
+    {
+        $this->queue->push($this->add('A'), 1);
+        $this->queue->clock += AddToCartQueue::PENDING_COOKIE_SECONDS;
+
+        $this->assertSame(['A'], $this->skus($this->queue->drain(1)));
     }
 
     public function testTheQueueKeepsOnlyTheNewestAdds()
     {
         for ($i = 1; $i <= AddToCartQueue::MAX_QUEUED + 5; $i++) {
-            $this->queue->push($this->add('SKU' . $i));
+            $this->queue->push($this->add('SKU' . $i), 1);
         }
-        $adds = $this->queue->drain();
+        $entries = $this->queue->drain(1);
 
-        $this->assertCount(AddToCartQueue::MAX_QUEUED, $adds);
-        $this->assertSame('SKU6', $adds[0]['product']['item']['sku']);
+        $this->assertCount(AddToCartQueue::MAX_QUEUED, $entries);
+        $this->assertSame('SKU6', $entries[0]['add']['product']['item']['sku']);
     }
 
     public function testAnythingElseInTheSessionKeyIsIgnored()
     {
-        $this->session[AddToCartQueue::SESSION_KEY] = ['junk', ['no' => 'product'], $this->add('A')];
+        $this->queue->push($this->add('A'), 1);
+        $valid = $this->session[AddToCartQueue::SESSION_KEY][0];
+        $this->session[AddToCartQueue::SESSION_KEY] = [
+            'junk',
+            ['no' => 'fields'],
+            // The shape before entries had an id, a store view and a time.
+            $this->add('OLD-SHAPE'),
+            ['id' => 'x', 'store_id' => 1, 'at' => $valid['at'], 'payload' => 'not an array'],
+            $valid,
+        ];
 
-        $this->assertSame([$this->add('A')], $this->queue->drain());
+        $this->assertSame(['A'], $this->skus($this->queue->drain(1)));
     }
 }
