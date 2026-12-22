@@ -146,7 +146,10 @@ class Checkout extends Template
     public function _toHtml(): string
     {
         $storeId = (int)$this->_storeManager->getStore()->getId();
-        // Counted here, before the Pixel check, for the daily report.
+        // Counted before the Pixel check below, for the daily report. The
+        // layout only creates this block with the Pixel on for the store view
+        // (`ifconfig` in checkout_index_index.xml), so a store view with the
+        // Pixel off counts no checkouts; the report sends nothing for it.
         $this->eventCounter->countOncePerRequest(EventCounter::CHECKOUT_STARTED, $storeId);
         if (!$this->helper->isPixelEnabled($storeId)) {
             return '';
