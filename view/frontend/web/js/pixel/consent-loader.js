@@ -45,6 +45,15 @@
  *     before importing and before assigning, so the SDK never starts twice;
  *   • it only imports from Mailchimp's SDK host and a plain x.y.z version;
  *   • it fails silently.
+ *
+ * Mailchimp's site script can run twice on one page: the
+ * `mailchimp.block.mcjs` block prints it, and injectPixel() adds it again.
+ * Every run replaces $mcSite.pixel with a new object, defines the setter on
+ * that one and appends its own inline script. So startSdk() never keeps an
+ * object: it reads the live one again on every check and assigns to whatever
+ * is live at that moment. Assigning to an object that has since been
+ * replaced starts the SDK where no script looks, and the page sends nothing
+ * but Mailchimp's own page views.
  */
 (function () {
     'use strict';
@@ -182,50 +191,106 @@
         return 'https://' + SDK_HOST + '/assets/pixel-reporting-sdk/' + settings.version + '/pixel-reporting-sdk.js';
     }
 
-    function assignSdk(pixel) {
-        if (isStartedOrAssigned(pixel)) {
-            return; // Mailchimp's inline script ran during the grace period.
-        }
-        var url = buildSdkUrl(pixel.settings);
-        if (url === '') {
-            return;
-        }
-        var pending;
+    // The SDK, already started on an object that has since been replaced, is
+    // handed to the live object without starting it a second time: the same
+    // end state the setter leaves (api set, installed true).
+    function adoptSdk(pixel, startedOn) {
+        var sdk;
         try {
-            // A dynamic import is allowed in a classic script, and the policy
-            // allows the SDK host.
-            pending = import(url);
+            sdk = startedOn.api;
         } catch (e) {
             return;
         }
-        Promise.resolve(pending).then(function (module) {
-            // The inline script may have finished while the import was in flight.
-            if (isStartedOrAssigned(pixel) || !module || !module.default) {
-                return;
-            }
-            pixel.api = module.default;
-        }).catch(function () {});
+        if (!sdk) {
+            return;
+        }
+        try {
+            Object.defineProperty(pixel, 'api', { value: sdk, writable: true, configurable: true });
+            pixel.installed = true;
+        } catch (e) {}
     }
 
     function startSdk() {
         var attempts = 0;
         var timer = null;
+        var watched = null;      // the live object whose setter is being timed
+        var setterSeenAt = 0;
+        var startedOn = null;    // the last object seen started: its api is the SDK
+        var importing = false;
+        var importFailed = false;
+
+        var importSdk = function (url) {
+            var pending;
+            importing = true;
+            try {
+                // A dynamic import is allowed in a classic script, and the
+                // policy allows the SDK host.
+                pending = import(url);
+            } catch (e) {
+                importing = false;
+                importFailed = true;
+                return;
+            }
+            Promise.resolve(pending).then(function (module) {
+                importing = false;
+                // Whatever is live now, not the object that started the import.
+                var live = getPixel();
+                if (!module || !module.default || !live || isStartedOrAssigned(live) || !hasApiSetter(live)) {
+                    return;
+                }
+                live.api = module.default;
+            }).catch(function () {
+                importing = false;
+                importFailed = true;
+            });
+        };
+
+        // Keeps watching for the whole bounded window, even once started: a
+        // later run of the site script would replace the started object, and
+        // the new one is then given the same SDK. Each check is a few property
+        // reads. True only when there is nothing this page can start.
         var check = function () {
             var pixel = getPixel();
-            if (pixel && isStartedOrAssigned(pixel)) {
-                return true;
+            if (!pixel) {
+                return false;
             }
-            if (pixel && hasApiSetter(pixel)) {
-                setTimeout(function () {
-                    try {
-                        assignSdk(pixel);
-                    } catch (e) {}
-                }, INLINE_GRACE_MS);
-                return true;
+            if (isStartedOrAssigned(pixel)) {
+                if (pixel.installed === true) {
+                    startedOn = pixel;
+                }
+                return false;
+            }
+            if (!hasApiSetter(pixel)) {
+                return false; // no consent yet, or a new object not set up yet
+            }
+            if (pixel !== watched) {
+                // A new object: Mailchimp's inline script gets its grace period.
+                watched = pixel;
+                setterSeenAt = Date.now();
+                return false;
+            }
+            if (Date.now() - setterSeenAt < INLINE_GRACE_MS) {
+                return false;
+            }
+            if (startedOn && startedOn !== pixel) {
+                adoptSdk(pixel, startedOn);
+                return false;
+            }
+            if (!importing && !importFailed) {
+                var url = buildSdkUrl(pixel.settings);
+                if (url === '') {
+                    return true;
+                }
+                importSdk(url);
             }
             return false;
         };
-        if (check()) {
+
+        try {
+            if (check()) {
+                return;
+            }
+        } catch (e) {
             return;
         }
         timer = setInterval(function () {
