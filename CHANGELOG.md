@@ -1,5 +1,50 @@
 # Changelog
 
+## [103.4.89](https://github.com/mailchimp/mc-magento2/tree/103.4.89)
+
+[Full Changelog](https://github.com/mailchimp/mc-magento2/compare/103.4.88...103.4.89)
+
+**Fixed bugs:**
+
+- Send Pixel cart adds once, and start the SDK where inline scripts are refused [\#2430](https://github.com/mailchimp/mc-magento2/pull/2430)
+
+  `PRODUCT_ADDED_TO_CART` was sent again on every page load after an add, and
+  again for the saved cart on login. Cart adds are now recorded on the server
+  when the cart item is saved, once per add, with the quantity added (raising
+  a line from 2 to 5 reports 3). Lowering a quantity, removing a line and the
+  login cart merge report nothing. Adds are kept per store view and handed to
+  the storefront once, from `mailchimp/pixel/atc`, which is never cached.
+
+  `CHECKOUT_STARTED` was missing on the Magento 2.4.7+ checkout, whose Content
+  Security Policy refuses Mailchimp's inline SDK loader unless its hash is
+  allow-listed. The SDK now starts without the inline script when it is
+  refused, and the hashes of the published SDK versions up to 1.26.1 are
+  allow-listed.
+
+  On Hyvä no cart add was sent, because the Pixel script needed RequireJS. The
+  new storefront script needs no RequireJS and works on Luma and Hyvä.
+
+  `pixel.js` and the `CartPlugin` and `CartItemVariantId` plugins are removed.
+  Run `setup:di:compile` after upgrading in production mode.
+
+- Start the Pixel SDK on the live `$mcSite.pixel` object [\#2433](https://github.com/mailchimp/mc-magento2/pull/2433)
+
+  Where the SDK starts without Mailchimp's inline script, it could start on a
+  `$mcSite.pixel` object that Mailchimp's site script had already replaced,
+  because that script runs twice on the page. `CHECKOUT_STARTED` was then not
+  sent on that load. The SDK now always starts on the live object.
+
+**Implemented enhancements:**
+
+- Count Pixel events per store view and day, and report yesterday's totals [\#2431](https://github.com/mailchimp/mc-magento2/pull/2431)
+
+  A new table, `mailchimp_pixel_event_daily`, counts cart adds, checkout
+  starts and purchases per store view and day, in the store view's time zone.
+  The hourly status report sends the previous day's totals with the store
+  view's id, so the Pixel's delivery can be checked against what the store
+  recorded. The totals are left out when the Pixel is off for that store view.
+  Rows older than 40 days are removed.
+
 ## [103.4.88](https://github.com/mailchimp/mc-magento2/tree/103.4.88)
 
 [Full Changelog](https://github.com/mailchimp/mc-magento2/compare/103.4.87...103.4.88)
