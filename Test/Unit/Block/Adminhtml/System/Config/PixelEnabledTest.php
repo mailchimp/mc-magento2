@@ -112,4 +112,35 @@ class PixelEnabledTest extends TestCase
     {
         $this->assertNull($this->resolve(null, true, null));
     }
+
+    /**
+     * Whether render() shows the store-view value instead of the default
+     * one Magento filled in: only single-store mode, on the page with
+     * no store parameter.
+     */
+    public function testTheStoreViewValueIsShownOnlyOnTheSingleStoreDefaultPage(): void
+    {
+        $this->assertTrue($this->drawnOnDefault(null, true));
+        $this->assertTrue($this->drawnOnDefault('', true));
+        $this->assertFalse($this->drawnOnDefault('1', true));
+        $this->assertFalse($this->drawnOnDefault(null, false));
+    }
+
+    private function drawnOnDefault($storeParam, bool $singleStoreMode): bool
+    {
+        $block = (new \ReflectionClass(PixelEnabled::class))->newInstanceWithoutConstructor();
+
+        $request = $this->createMock(RequestInterface::class);
+        $request->method('getParam')->with('store')->willReturn($storeParam);
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('isSingleStoreMode')->willReturn($singleStoreMode);
+
+        $this->inject($block, '_request', $request);
+        $this->inject($block, '_storeManager', $storeManager);
+
+        $method = new \ReflectionMethod(PixelEnabled::class, 'isDrawnOnTheDefaultPage');
+        $method->setAccessible(true);
+
+        return $method->invoke($block);
+    }
 }

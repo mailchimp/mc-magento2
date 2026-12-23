@@ -150,10 +150,9 @@ class ConfigObserver implements ObserverInterface
                 // store is connected by now, and a Mailchimp outage, a revoked
                 // key or an error anywhere in the provisioner must not turn
                 // that save into an error page.
-                $this->_helper->log(
-                    'ConfigObserver: could not provision the Pixel for newly connected store '
-                    . $storeId . ': ' . $e->getMessage()
-                );
+                $message = 'ConfigObserver: could not provision the Pixel for newly connected store '
+                    . $storeId . ': ' . $e->getMessage();
+                $this->logProvisioningFailure((int)$storeId, $message);
             }
         }
     }
@@ -207,10 +206,28 @@ class ConfigObserver implements ObserverInterface
             try {
                 $this->connectedSiteProvisioner->provision((int)$storeId, $mailchimpStoreId, $domain);
             } catch (\Exception $e) {
-                $this->_helper->log(
-                    'ConfigObserver: pixel provisioning failed for store ' . $storeId . ': ' . $e->getMessage()
-                );
+                $message = 'ConfigObserver: pixel provisioning failed for store ' . $storeId . ': ' . $e->getMessage();
+                $this->logProvisioningFailure((int)$storeId, $message);
             }
+        }
+    }
+
+    /**
+     * The module's log is off by default, so a failure is also written to
+     * Magento's system log; and the store view is passed so the module's flag
+     * is read for the store view concerned.
+     *
+     * @param int    $storeId
+     * @param string $message
+     * @return void
+     */
+    private function logProvisioningFailure(int $storeId, string $message): void
+    {
+        $this->_helper->log($message, $storeId);
+
+        $logger = $this->_helper->getLogger();
+        if ($logger) {
+            $logger->warning($message);
         }
     }
 }

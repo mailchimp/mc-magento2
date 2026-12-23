@@ -14,6 +14,8 @@ namespace Ebizmarts\MailChimp\Test\Unit\Model\Config\Backend;
 use Ebizmarts\MailChimp\Model\Config\Backend\PixelEnabled;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Model\AbstractModel;
+use Magento\Store\Api\Data\StoreInterface;
+use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -111,5 +113,94 @@ class PixelEnabledTest extends TestCase
         $backend->beforeSave();
 
         $this->assertTrue($backend->isSaveAllowed());
+    }
+
+    // ── Single-store mode ────────────────────────────────────────────
+
+    /**
+     * The backend model as Magento hands it over in single-store mode, after
+     * `_checkSingleStoreMode()` has moved it to website scope.
+     *
+     * @param  bool        $singleStoreMode
+     * @param  string|null $configId  the row id looked up for the page's scope
+     * @return PixelEnabled
+     */
+    private function atWebsiteScope(bool $singleStoreMode, $configId, string $posted, string $resolved): PixelEnabled
+    {
+        $backend = $this->backend($configId, $posted, $resolved);
+        $backend->setScope('websites');
+        $backend->setScopeId(1);
+        $backend->setScopeCode('base');
+
+        $store = $this->createMock(StoreInterface::class);
+        $store->method('getId')->willReturn(1);
+        $store->method('getCode')->willReturn('default');
+
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('isSingleStoreMode')->willReturn($singleStoreMode);
+        $storeManager->method('getDefaultStoreView')->willReturn($store);
+
+        $property = new \ReflectionProperty(PixelEnabled::class, 'storeManager');
+        $property->setAccessible(true);
+        $property->setValue($backend, $storeManager);
+
+        return $backend;
+    }
+
+    /**
+     * The fix: the No is saved where the Pixel's on state is, so it wins.
+     */
+    public function testSingleStoreModeSavesTheChoiceAtTheStoreView(): void
+    {
+        $backend = $this->atWebsiteScope(true, null, '0', '1');
+
+        $backend->beforeSave();
+
+        $this->assertSame('stores', $backend->getScope());
+        $this->assertSame(1, $backend->getScopeId());
+        $this->assertSame('default', $backend->getScopeCode());
+        $this->assertTrue($backend->isSaveAllowed(), 'a No over a Pixel that is on must be written');
+    }
+
+    /**
+     * The row id Magento attached belongs to the page's scope -- here a `0`
+     * set at default scope -- and must not be reused for the store-view row,
+     * or the save would rewrite that row instead.
+     */
+    public function testSingleStoreModeDoesNotReuseTheRowIdOfAnotherScope(): void
+    {
+        $backend = $this->atWebsiteScope(true, '88', '0', '1');
+
+        $backend->beforeSave();
+
+        $this->assertNull($backend->getConfigId());
+        $this->assertTrue($backend->isSaveAllowed());
+    }
+
+    /**
+     * The untouched-save rule still holds once moved: posting what the store
+     * view already resolves to, with no row there, writes nothing.
+     */
+    public function testSingleStoreModeStillSkipsAnUntouchedSave(): void
+    {
+        $backend = $this->atWebsiteScope(true, null, '0', '0');
+
+        $backend->beforeSave();
+
+        $this->assertFalse($backend->isSaveAllowed());
+    }
+
+    /**
+     * A website-scope save on an install with several store views is not
+     * this case, and is left where Magento put it.
+     */
+    public function testWebsiteScopeOutsideSingleStoreModeIsLeftAlone(): void
+    {
+        $backend = $this->atWebsiteScope(false, '88', '0', '0');
+
+        $backend->beforeSave();
+
+        $this->assertSame('websites', $backend->getScope());
+        $this->assertSame('88', $backend->getConfigId());
     }
 }
