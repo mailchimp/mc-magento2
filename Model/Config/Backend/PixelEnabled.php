@@ -11,7 +11,15 @@
 
 namespace Ebizmarts\MailChimp\Model\Config\Backend;
 
+use Magento\Framework\App\Cache\TypeListInterface;
+use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\Config\Value;
+use Magento\Framework\Data\Collection\AbstractDb;
+use Magento\Framework\Model\Context;
+use Magento\Framework\Model\ResourceModel\AbstractResource;
+use Magento\Framework\Registry;
+use Magento\Store\Model\ScopeInterface;
+use Magento\Store\Model\StoreManagerInterface;
 
 /**
  * Keeps an untouched "No" from looking like a decision.
@@ -43,9 +51,46 @@ use Magento\Framework\App\Config\Value;
  * the connection hook relies on. Suppressing in `beforeSave()` works because
  * `AbstractDb::save()` calls `beforeSave()` and then checks `isSaveAllowed()`
  * (:390-391).
+ *
+ * Single-store mode needs one more step. There Magento saves a field that is
+ * not shown at default scope at WEBSITE scope
+ * (`Magento\Config\Model\Config::_checkSingleStoreMode()`), while the Pixel's
+ * on state is written and read at store-view scope (PixelStateWriter,
+ * `Helper\Data::isPixelEnabled()`). A No saved at website scope loses to the
+ * store-view `1`, so it turned nothing off. The save is moved back to the one
+ * store view, where the choice and the state then live together.
  */
 class PixelEnabled extends Value
 {
+    /**
+     * @var StoreManagerInterface
+     */
+    private $storeManager;
+
+    /**
+     * @param Context               $context
+     * @param Registry              $registry
+     * @param ScopeConfigInterface  $config
+     * @param TypeListInterface     $cacheTypeList
+     * @param StoreManagerInterface $storeManager
+     * @param AbstractResource|null $resource
+     * @param AbstractDb|null       $resourceCollection
+     * @param array                 $data
+     */
+    public function __construct(
+        Context $context,
+        Registry $registry,
+        ScopeConfigInterface $config,
+        TypeListInterface $cacheTypeList,
+        StoreManagerInterface $storeManager,
+        ?AbstractResource $resource = null,
+        ?AbstractDb $resourceCollection = null,
+        array $data = []
+    ) {
+        $this->storeManager = $storeManager;
+        parent::__construct($context, $registry, $config, $cacheTypeList, $resource, $resourceCollection, $data);
+    }
+
     /**
      * @return $this
      */
@@ -53,10 +98,41 @@ class PixelEnabled extends Value
     {
         parent::beforeSave();
 
+        $this->saveAtTheStoreViewInSingleStoreMode();
+
         if (!$this->getConfigId() && !$this->isValueChanged()) {
             $this->_dataSaveAllowed = false;
         }
 
         return $this;
+    }
+
+    /**
+     * In single-store mode, move a website-scope save to the one store view.
+     *
+     * The row id Magento attached was looked up for the scope of the page
+     * (default, in this mode), so it belongs to some other row -- a `0` set at
+     * default scope with config:set, for instance -- and saving under it would
+     * rewrite that row. It is dropped; the resource model then finds the
+     * store-view row itself (`Config\Data::_checkUnique()`), and the check
+     * below compares against the store-view value.
+     *
+     * @return void
+     */
+    private function saveAtTheStoreViewInSingleStoreMode(): void
+    {
+        if ($this->getScope() !== ScopeInterface::SCOPE_WEBSITES || !$this->storeManager->isSingleStoreMode()) {
+            return;
+        }
+
+        $store = $this->storeManager->getDefaultStoreView();
+        if (!$store) {
+            return;
+        }
+
+        $this->setScope(ScopeInterface::SCOPE_STORES);
+        $this->setScopeId((int)$store->getId());
+        $this->setScopeCode($store->getCode());
+        $this->unsConfigId();
     }
 }

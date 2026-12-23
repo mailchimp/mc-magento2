@@ -49,6 +49,12 @@ class ConnectedSiteProvisionerTest extends TestCase
     /** @var string[] */
     private $calls = [];
 
+    /** @var array<int|null> the store view each log line was written for */
+    private $loggedFor = [];
+
+    /** @var string[] lines also sent to Magento's system log */
+    private $warned = [];
+
     /**
      * @param  \Throwable|null  $enablePixelError what enable-pixel throws, if anything
      * @param  PixelStateWriter $writer
@@ -111,12 +117,18 @@ class ConnectedSiteProvisionerTest extends TestCase
 
         $helper = $this->getMockBuilder(MailChimpHelper::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getApi', 'log'])
+            ->onlyMethods(['getApi', 'log', 'getLogger'])
             ->getMock();
         $helper->method('getApi')->willReturn($api);
-        $helper->method('log')->willReturnCallback(function ($message) {
+        $helper->method('log')->willReturnCallback(function ($message, $store = null) {
             $this->logged[] = $message;
+            $this->loggedFor[] = $store;
         });
+        $logger = $this->createMock(\Psr\Log\LoggerInterface::class);
+        $logger->method('warning')->willReturnCallback(function ($message) {
+            $this->warned[] = $message;
+        });
+        $helper->method('getLogger')->willReturn($logger);
 
         return new ConnectedSiteProvisioner($helper, $writer);
     }
@@ -232,5 +244,52 @@ class ConnectedSiteProvisionerTest extends TestCase
         $writer->expects($this->once())->method('enable')->with(self::STORE_ID, self::URL, self::FRAGMENT);
 
         $this->provisioner($error, $writer)->provision(self::STORE_ID, self::MC_STORE, 'example.com', false);
+    }
+
+    // ── Where the reason is written ──────────────────────────────────
+
+    /**
+     * Every line names the store view, so "Enable log" is read for the store
+     * view concerned and not for the admin request's own scope.
+     *
+     * @dataProvider mailchimpFailureProvider
+     */
+    public function testEveryLineIsLoggedForTheStoreViewConcerned(\Throwable $error): void
+    {
+        $this->provisioner(null, $this->createMock(PixelStateWriter::class), $error)
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
+
+        $this->assertNotEmpty($this->loggedFor);
+        $this->assertSame(array_fill(0, count($this->loggedFor), self::STORE_ID), $this->loggedFor);
+    }
+
+    /**
+     * "Enable log" is off by default, so the reason the Pixel stays off also
+     * goes to Magento's system log -- and only the reason, not every API line.
+     */
+    public function testTheReasonThePixelStaysOffAlsoReachesTheSystemLog(): void
+    {
+        $error = new \Mailchimp_Error('/', 'POST', '', 'Bad Request', 'nope');
+
+        $this->provisioner($error, $this->createMock(PixelStateWriter::class))
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
+
+        $this->assertSame([$this->logged[1]], $this->warned);
+    }
+
+    public function testTheSharedHostCaseAlsoReachesTheSystemLog(): void
+    {
+        $this->provisioner(null, $this->createMock(PixelStateWriter::class), ['id' => self::MC_STORE, 'connected_site' => []])
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
+
+        $this->assertSame($this->logged, $this->warned);
+    }
+
+    public function testASuccessfulProvisioningWritesNothingToTheSystemLog(): void
+    {
+        $this->provisioner(null, $this->createMock(PixelStateWriter::class))
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
+
+        $this->assertSame([], $this->warned);
     }
 }
