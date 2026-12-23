@@ -51,7 +51,15 @@ class ConfigSnapshotTest extends TestCase
             }
         );
 
-        return new ConfigSnapshot($helper);
+        // The Pixel reason has its own tests; here it is on, so the key is absent.
+        $decision = $this->createMock(\Ebizmarts\MailChimp\Model\Service\Pixel\PixelDecision::class);
+        $decision->method('isOn')->willReturn(true);
+
+        return new ConfigSnapshot(
+            $helper,
+            $decision,
+            $this->createMock(\Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionMarks::class)
+        );
     }
 
     /**

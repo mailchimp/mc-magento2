@@ -13,6 +13,7 @@ namespace Ebizmarts\MailChimp\Model\Service\Admin;
 
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Service\Pixel\PixelStateWriter;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
 use Magento\Framework\Exception\LocalizedException;
 
 /**
@@ -86,15 +87,20 @@ class ConnectedSiteProvisioner
      *                                 site bound to the Mailchimp store, and save
      *                                 nothing unless Mailchimp enabled the Pixel.
      *                                 A merchant's own Yes passes false.
-     * @return void
+     * @param bool   $cleanCache       Clean the config cache after saving. The
+     *                                 cron job passes false and cleans it once
+     *                                 for the whole batch.
+     * @return string  one of ProvisionResult: ENABLED when the script and the
+     *                 toggle were saved, otherwise why they were not
      * @throws LocalizedException
      */
     public function provision(
         int $storeId,
         string $mailchimpStoreId,
         string $domain,
-        bool $boundSiteOnly = false
-    ): void {
+        bool $boundSiteOnly = false,
+        bool $cleanCache = true
+    ): string {
         $api = $this->helper->getApi($storeId);
 
         // ── Step 1: resolve foreignId, scriptUrl, fragment ───────────────────
@@ -134,7 +140,7 @@ class ConnectedSiteProvisioner
                     . ' failed in Magento Store View ' . $storeId
                     . '. Turning Pixel on manually on the configuration page will attempt the request again'
                 );
-                return;
+                return ProvisionResult::LOOKUP_FAILED;
             }
 
             if ($boundSiteOnly) {
@@ -147,7 +153,7 @@ class ConnectedSiteProvisioner
                     . $mailchimpStoreId . ' for store ' . $storeId
                     . ' — leaving the Pixel off. One host attributes through one site.'
                 );
-                return;
+                return ProvisionResult::NO_BOUND_SITE;
             }
 
             throw new LocalizedException(
@@ -176,7 +182,7 @@ class ConnectedSiteProvisioner
                     'ConnectedSiteProvisioner: leaving the Pixel off for store ' . $storeId
                     . ' because enable-pixel failed. Turning it on in the admin will try again.'
                 );
-                return;
+                return ProvisionResult::ENABLE_FAILED;
             }
         }
 
@@ -196,7 +202,7 @@ class ConnectedSiteProvisioner
                 'ConnectedSiteProvisioner: no script_url for store ' . $storeId .
                 ' — keeping existing DB value. enable-pixel was still called.'
             );
-            return;
+            return ProvisionResult::NO_SCRIPT_URL;
         }
 
         // If fragment was not obtained from the ecommerce store, try the connected site directly.
@@ -212,7 +218,9 @@ class ConnectedSiteProvisioner
             }
         }
 
-        $this->pixelStateWriter->enable($storeId, $scriptUrl, $scriptFragment);
+        $this->pixelStateWriter->enable($storeId, $scriptUrl, $scriptFragment, $cleanCache);
+
+        return ProvisionResult::ENABLED;
     }
 
     /**

@@ -152,4 +152,14 @@ class PixelStateWriterTest extends TestCase
 
         $this->writer->disable(1);
     }
+
+    /**
+     * The cron job writes several store views and cleans the cache once.
+     */
+    public function testEnableCanLeaveTheCacheToTheCaller(): void
+    {
+        $this->cacheTypeList->expects($this->never())->method('cleanType');
+
+        $this->writer->enable(1, 'https://example.com/s.js', '<script></script>', false);
+    }
 }
