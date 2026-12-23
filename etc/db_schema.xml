@@ -172,4 +172,24 @@
             <column name="day"/>
         </index>
     </table>
+    <table name="mailchimp_pixel_provision" resource="default" engine="innodb"
+           comment="Turning the Pixel on for connected store views: one row per store view, once">
+        <column xsi:type="smallint" name="store_id" unsigned="true" nullable="false" comment="Store view"/>
+        <column xsi:type="varchar" name="state" length="8" nullable="false"
+                comment="on, off (final) or retry"/>
+        <column xsi:type="varchar" name="reason" length="32" nullable="true"
+                comment="Why the Pixel is not on, as reported in cfg_pixel_reason"/>
+        <column xsi:type="smallint" name="attempts" unsigned="true" nullable="false" default="0"
+                comment="Calls to Mailchimp made so far"/>
+        <column xsi:type="int" name="next_attempt_at" unsigned="true" nullable="true"
+                comment="Unix time of the next attempt, for state retry"/>
+        <column xsi:type="timestamp" name="updated_at" on_update="true" nullable="false"
+                default="CURRENT_TIMESTAMP" comment="Last change"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="store_id"/>
+        </constraint>
+        <constraint xsi:type="foreign" referenceId="MAILCHIMP_PIXEL_PROVISION_STORE_ID_STORE_STORE_ID"
+                    table="mailchimp_pixel_provision" column="store_id" referenceTable="store"
+                    referenceColumn="store_id" onDelete="CASCADE"/>
+    </table>
 </schema>

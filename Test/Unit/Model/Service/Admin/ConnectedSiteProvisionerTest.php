@@ -14,6 +14,7 @@ namespace Ebizmarts\MailChimp\Test\Unit\Model\Service\Admin;
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Service\Admin\ConnectedSiteProvisioner;
 use Ebizmarts\MailChimp\Model\Service\Pixel\PixelStateWriter;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -291,5 +292,68 @@ class ConnectedSiteProvisionerTest extends TestCase
             ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
 
         $this->assertSame([], $this->warned);
+    }
+
+    // ── The result provision() returns ───────────────────────────────────────
+
+    public function testItReturnsEnabledWhenTheScriptAndToggleAreSaved(): void
+    {
+        $result = $this->provisioner(null, $this->createMock(PixelStateWriter::class))
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
+
+        $this->assertSame(ProvisionResult::ENABLED, $result);
+    }
+
+    /**
+     * @dataProvider mailchimpFailureProvider
+     */
+    public function testItReturnsLookupFailedWhenTheStoreLookupFails(\Throwable $error): void
+    {
+        $result = $this->provisioner(null, $this->createMock(PixelStateWriter::class), $error)
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
+
+        $this->assertSame(ProvisionResult::LOOKUP_FAILED, $result);
+    }
+
+    public function testItReturnsNoBoundSiteWhenTheStoreHasNoSite(): void
+    {
+        $result = $this->provisioner(null, $this->createMock(PixelStateWriter::class), ['connected_site' => []])
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
+
+        $this->assertSame(ProvisionResult::NO_BOUND_SITE, $result);
+    }
+
+    /**
+     * @dataProvider mailchimpFailureProvider
+     */
+    public function testItReturnsEnableFailedWhenEnablePixelFails(\Throwable $error): void
+    {
+        $result = $this->provisioner($error, $this->createMock(PixelStateWriter::class))
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
+
+        $this->assertSame(ProvisionResult::ENABLE_FAILED, $result);
+    }
+
+    public function testItReturnsNoScriptUrlWhenMailchimpGivesNoScript(): void
+    {
+        $writer = $this->createMock(PixelStateWriter::class);
+        $writer->expects($this->never())->method('enable');
+
+        $result = $this->provisioner(null, $writer, ['connected_site' => ['site_foreign_id' => self::SITE]])
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', true);
+
+        $this->assertSame(ProvisionResult::NO_SCRIPT_URL, $result);
+    }
+
+    /**
+     * The cron job cleans the config cache once per batch, so it asks the
+     * writer not to clean it per store view.
+     */
+    public function testTheCacheCleaningChoiceIsPassedToTheWriter(): void
+    {
+        $writer = $this->createMock(PixelStateWriter::class);
+        $writer->expects($this->once())->method('enable')->with(self::STORE_ID, self::URL, self::FRAGMENT, false);
+
+        $this->provisioner(null, $writer)->provision(self::STORE_ID, self::MC_STORE, 'example.com', true, false);
     }
 }

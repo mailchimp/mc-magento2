@@ -327,7 +327,7 @@
                 <label>Mailchimp Pixel</label>
                 <field id="enabled_for_store" translate="label comment" type="select" sortOrder="10" showInDefault="0" showInWebsite="0" showInStore="1">
                     <label>Pixel Enabled</label>
-                    <comment><![CDATA[Enabled automatically when this store view connects to a Mailchimp store, and you can turn it off here. Enables behavioral tracking (page views, add to cart, checkout, purchases, etc.).]]></comment>
+                    <comment><![CDATA[On by default for store views connected to a Mailchimp store. Set to No to turn it off; it stays off. Enables behavioral tracking (page views, add to cart, checkout, purchases, etc.). Follows Magento's cookie restriction mode (General > Web > Default Cookie Settings).]]></comment>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <frontend_model>Ebizmarts\MailChimp\Block\Adminhtml\System\Config\PixelEnabled</frontend_model>
                     <backend_model>Ebizmarts\MailChimp\Model\Config\Backend\PixelEnabled</backend_model>
