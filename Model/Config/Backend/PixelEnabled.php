@@ -108,6 +108,23 @@ class PixelEnabled extends Value
     }
 
     /**
+     * A change from the form turns the Pixel on or off, and pages cached
+     * before it keep the old state, so the page cache is marked as outdated.
+     * The form's No does not go through PixelStateWriter, which does the same
+     * for the other paths.
+     *
+     * @return $this
+     */
+    public function afterSave()
+    {
+        if ($this->isValueChanged()) {
+            $this->cacheTypeList->invalidate('full_page');
+        }
+
+        return parent::afterSave();
+    }
+
+    /**
      * In single-store mode, move a website-scope save to the one store view.
      *
      * The row id Magento attached was looked up for the scope of the page

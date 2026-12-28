@@ -18,7 +18,7 @@ namespace Ebizmarts\MailChimp\Model\Service\Pixel;
  * hourly status report as `cfg_pixel_reason`, so the receiving side and this
  * module have to agree on the spelling. Do not rename one without the other.
  */
-final class ProvisionResult
+class ProvisionResult
 {
     /** The Pixel was turned on. Never reported as a reason. */
     const ENABLED = 'enabled';

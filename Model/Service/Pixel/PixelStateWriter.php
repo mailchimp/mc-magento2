@@ -134,12 +134,17 @@ class PixelStateWriter
     }
 
     /**
-     * Invalidate the config cache so changes take effect immediately.
+     * Clean the config cache so the change takes effect, and mark the page
+     * cache as outdated: pages cached before the change keep the old Pixel
+     * state until they are renewed. Marked rather than cleaned, so the admin
+     * gets Magento's usual notice and a large store's page cache is not
+     * emptied at once.
      *
      * @return void
      */
     private function invalidateConfig(): void
     {
         $this->cacheTypeList->cleanType('config');
+        $this->cacheTypeList->invalidate('full_page');
     }
 }

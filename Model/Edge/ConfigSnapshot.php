@@ -113,6 +113,10 @@ class ConfigSnapshot
             // read; the script is what has to be present for any tag to render
             // at all. A store view with the toggle on and no script renders
             // nothing, and counting it as adoption would overstate the fleet.
+            // On every report, whatever the Pixel state, so the receiving side
+            // can keep store views that share a URL and a Mailchimp store
+            // apart. The same id as px_store_id, as an integer.
+            'cfg_store_view_id'           => (int)$storeId,
             'cfg_pixel'                   => $this->flag(MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE, $storeId),
             'cfg_pixel_script'            => $this->customised(MailChimpHelper::XML_PIXEL_SCRIPT_URL, $storeId),
         ];

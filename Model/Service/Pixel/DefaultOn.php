@@ -40,9 +40,13 @@ use Magento\Store\Model\StoreManagerInterface;
  * store view that inherits its Mailchimp store, one created later under a
  * connected scope), get the same treatment on the next run.
  *
+ * Disabled store views are skipped and get no mark, so they are handled once
+ * they are enabled.
+ *
  * The config cache is cleaned once per run, and only when something was
- * written. The full page cache is left alone: pages pick the Pixel up as they
- * are renewed.
+ * written. The page cache is marked as outdated rather than cleaned, so the
+ * admin gets Magento's usual notice and a large store's page cache is not
+ * emptied at once.
  */
 class DefaultOn
 {
@@ -129,6 +133,9 @@ class DefaultOn
 
         $connected = [];
         foreach ($this->storeManager->getStores() as $storeId => $store) {
+            if (!$store->getIsActive()) {
+                continue;
+            }
             if ($this->helper->isStoreConnected((int)$storeId)) {
                 $connected[(int)$storeId] = $store;
             }
@@ -220,6 +227,7 @@ class DefaultOn
 
         if ($written) {
             $this->cacheTypeList->cleanType('config');
+            $this->cacheTypeList->invalidate('full_page');
         }
 
         if ($turnedOn) {

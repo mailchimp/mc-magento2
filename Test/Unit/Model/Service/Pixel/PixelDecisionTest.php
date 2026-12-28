@@ -19,6 +19,7 @@ use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
 use Magento\Store\Api\Data\StoreInterface;
+use Magento\Store\Api\Data\WebsiteInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 
@@ -34,12 +35,14 @@ class PixelDecisionTest extends TestCase
 
     /**
      * @param  array $rows    [path, scope, value] rows that apply to store view 3
-     * @param  bool  $locked  whether env.php or config.php fixes the toggle
+     * @param  bool|string $locked  whether env.php or config.php fixes the
+     *                              toggle: true or 'stores' for the store view
+     *                              (or default), 'websites' for its website
      * @param  bool  $enabled the resolved toggle
      * @param  string $script the resolved script URL
      * @return PixelDecision
      */
-    private function decision(array $rows, bool $locked = false, bool $enabled = false, string $script = ''): PixelDecision
+    private function decision(array $rows, $locked = false, bool $enabled = false, string $script = ''): PixelDecision
     {
         $select = $this->createMock(Select::class);
         $select->method('from')->willReturnSelf();
@@ -59,13 +62,20 @@ class PixelDecisionTest extends TestCase
         $resource->method('getTableName')->willReturnArgument(0);
 
         $checker = $this->createMock(SettingChecker::class);
-        $checker->method('isReadOnly')->with(self::TOGGLE, 'stores', 'pxtest')->willReturn($locked);
+        $checker->method('isReadOnly')->willReturnCallback(function ($path, $scope, $code) use ($locked) {
+            $this->assertSame(self::TOGGLE, $path);
+            $this->assertSame($scope === 'stores' ? 'pxtest' : 'base', $code);
+            return $locked === true ? $scope === 'stores' : $locked === $scope;
+        });
 
         $store = $this->createMock(StoreInterface::class);
         $store->method('getCode')->willReturn('pxtest');
         $store->method('getWebsiteId')->willReturn(1);
         $storeManager = $this->createMock(StoreManagerInterface::class);
         $storeManager->method('getStore')->with(3)->willReturn($store);
+        $website = $this->createMock(WebsiteInterface::class);
+        $website->method('getCode')->willReturn('base');
+        $storeManager->method('getWebsite')->with(1)->willReturn($website);
 
         $helper = $this->getMockBuilder(MailChimpHelper::class)
             ->disableOriginalConstructor()
@@ -112,6 +122,15 @@ class PixelDecisionTest extends TestCase
     public function testCase4AValueFixedInEnvOrConfigPhp(): void
     {
         $this->assertSame(ProvisionResult::CONFIG_LOCKED, $this->decision([], true)->whyItStaysOff(3));
+    }
+
+    /**
+     * SettingChecker never looks at a store view's website on its own, so a
+     * value fixed for the website has to be asked for separately.
+     */
+    public function testCase4AValueFixedForTheWebsite(): void
+    {
+        $this->assertSame(ProvisionResult::CONFIG_LOCKED, $this->decision([], 'websites')->whyItStaysOff(3));
     }
 
     /**

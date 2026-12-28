@@ -49,6 +49,12 @@ class DefaultOnTest extends TestCase
     /** @var int */
     private $cacheCleans = 0;
 
+    /** @var int */
+    private $pageCacheInvalidations = 0;
+
+    /** @var int[] store views that are disabled */
+    private $inactive = [];
+
     /** @var array[] notifications: [title, description] */
     private $notices = [];
 
@@ -98,6 +104,7 @@ class DefaultOnTest extends TestCase
             $store = $this->createMock(Store::class);
             $store->method('getName')->willReturn('View ' . $id);
             $store->method('getBaseUrl')->willReturn('https://shop' . $id . '.example.com/');
+            $store->method('getIsActive')->willReturn(in_array($id, $this->inactive, true) ? '0' : '1');
             $stores[$id] = $store;
         }
 
@@ -147,6 +154,10 @@ class DefaultOnTest extends TestCase
         $cache->method('cleanType')->willReturnCallback(function ($type) {
             $this->assertSame('config', $type);
             $this->cacheCleans++;
+        });
+        $cache->method('invalidate')->willReturnCallback(function ($type) {
+            $this->assertSame('full_page', $type, 'the page cache is marked outdated, not emptied');
+            $this->pageCacheInvalidations++;
         });
 
         $notifier = $this->createMock(NotifierInterface::class);
@@ -316,6 +327,7 @@ class DefaultOnTest extends TestCase
         $this->job([1, 2, 3])->run(self::NOW);
 
         $this->assertSame(1, $this->cacheCleans);
+        $this->assertSame(1, $this->pageCacheInvalidations);
         $this->assertCount(1, $this->notices);
         $this->assertStringContainsString('View 1, View 2', $this->notices[0][1]);
         $this->assertStringNotContainsString('View 3', $this->notices[0][1]);
@@ -329,7 +341,29 @@ class DefaultOnTest extends TestCase
         $this->job([1])->run(self::NOW);
 
         $this->assertSame(0, $this->cacheCleans);
+        $this->assertSame(0, $this->pageCacheInvalidations);
         $this->assertSame([], $this->notices);
+    }
+
+    /**
+     * A disabled store view is not turned on nor named in the notification,
+     * and gets no mark, so it is handled once it is enabled.
+     */
+    public function testADisabledStoreViewIsSkippedWithoutAMark(): void
+    {
+        $this->inactive = [2];
+
+        $this->job([1, 2])->run(self::NOW);
+
+        $this->assertSame([1], $this->provisioned);
+        $this->assertArrayNotHasKey(2, $this->marks->rows);
+        $this->assertStringNotContainsString('View 2', $this->notices[0][1]);
+
+        $this->inactive = [];
+        $this->provisioned = [];
+        $this->job([1, 2])->run(self::NOW + 600);
+
+        $this->assertSame([2], $this->provisioned, 'enabled later, it is handled on the next run');
     }
 
     public function testARunTakesABatchAndTheRestComeNextTime(): void

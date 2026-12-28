@@ -320,4 +320,20 @@ class ConfigSnapshotTest extends TestCase
         $this->assertFalse($snapshot['cfg_ecommerce']);
         $this->assertSame(30, $snapshot['cfg_timeout']);
     }
+
+    /**
+     * Sent on every report, whatever the Pixel state, as an integer: the
+     * receiving side keeps store views that share a URL and a Mailchimp store
+     * apart by it, and skips the row for anything that is not an integer.
+     */
+    public function testTheStoreViewIdIsAlwaysSentAsAnInteger()
+    {
+        foreach (['1', '0'] as $pixel) {
+            $snapshot = $this->snapshot([MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE => $pixel])->forStore('3');
+
+            $this->assertSame(3, $snapshot['cfg_store_view_id']);
+        }
+
+        $this->assertSame(0, $this->snapshot([])->forStore(0)['cfg_store_view_id'], 'also with no Mailchimp store');
+    }
 }

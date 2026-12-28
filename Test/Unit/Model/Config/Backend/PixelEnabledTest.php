@@ -115,6 +115,49 @@ class PixelEnabledTest extends TestCase
         $this->assertTrue($backend->isSaveAllowed());
     }
 
+    // ── The page cache ───────────────────────────────────────────────────────
+
+    /**
+     * @param  string $posted
+     * @param  string $resolved
+     * @return int  how many times the page cache was marked outdated
+     */
+    private function pageCacheInvalidationsOnSave(string $posted, string $resolved): int
+    {
+        $backend = $this->backend('417', $posted, $resolved);
+
+        $count = 0;
+        $cache = $this->createMock(\Magento\Framework\App\Cache\TypeListInterface::class);
+        $cache->method('invalidate')->willReturnCallback(function ($type) use (&$count) {
+            if ($type === 'full_page') {
+                $count++;
+            }
+        });
+        $property = new \ReflectionProperty(\Magento\Framework\App\Config\Value::class, 'cacheTypeList');
+        $property->setAccessible(true);
+        $property->setValue($backend, $cache);
+
+        $backend->afterSave();
+
+        return $count;
+    }
+
+    /**
+     * The form's No does not go through PixelStateWriter, so the backend
+     * model marks the page cache itself: a page cached while the Pixel was on
+     * would keep loading it.
+     */
+    public function testChangingThePixelMarksThePageCacheOutdated(): void
+    {
+        $this->assertSame(1, $this->pageCacheInvalidationsOnSave('0', '1'));
+        $this->assertSame(1, $this->pageCacheInvalidationsOnSave('1', '0'));
+    }
+
+    public function testAnUnchangedSaveLeavesThePageCacheAlone(): void
+    {
+        $this->assertSame(0, $this->pageCacheInvalidationsOnSave('0', '0'));
+    }
+
     // ── Single-store mode ────────────────────────────────────────────
 
     /**

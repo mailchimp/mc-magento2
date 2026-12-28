@@ -162,4 +162,26 @@ class PixelStateWriterTest extends TestCase
 
         $this->writer->enable(1, 'https://example.com/s.js', '<script></script>', false);
     }
+
+    /**
+     * Pages cached before the change keep the old Pixel state, so the page
+     * cache is marked outdated -- never emptied -- on both changes.
+     */
+    public function testEnableAndDisableMarkThePageCacheOutdated(): void
+    {
+        $this->cacheTypeList->expects($this->exactly(2))->method('invalidate')->with('full_page');
+        $this->cacheTypeList->method('cleanType')->willReturnCallback(function ($type) {
+            $this->assertNotSame('full_page', $type, 'the page cache must not be emptied');
+        });
+
+        $this->writer->enable(1, 'https://example.com/s.js', '<script></script>');
+        $this->writer->disable(1);
+    }
+
+    public function testLeavingTheCacheToTheCallerLeavesThePageCacheToo(): void
+    {
+        $this->cacheTypeList->expects($this->never())->method('invalidate');
+
+        $this->writer->enable(1, 'https://example.com/s.js', '<script></script>', false);
+    }
 }

@@ -36,8 +36,9 @@ use Magento\Store\Model\StoreManagerInterface;
  *      view, and where config:set puts a website value;
  *   3. a `0` at default scope. The form never writes there, so someone set it
  *      on purpose;
- *   4. the value is fixed in env.php or config.php. It wins over anything
- *      written to the database, so writing would do nothing.
+ *   4. the value is fixed in env.php or config.php, for the store view, its
+ *      website or default. Magento will not let the merchant change it, so
+ *      the job does not write one either.
  */
 class PixelDecision
 {
@@ -101,17 +102,25 @@ class PixelDecision
     {
         $store = $this->storeManager->getStore($storeId);
 
-        // Checks the store view, then default (SettingChecker::isReadOnly()),
-        // the same check that makes Magento refuse to save the field.
+        $websiteId = (int)$store->getWebsiteId();
+
+        // SettingChecker::isReadOnly() looks at the scope it is given and then
+        // at default, never at a store view's website, so the website is
+        // asked separately. A value fixed there would otherwise be overridden
+        // by the store-view row the job writes.
         if ($this->settingChecker->isReadOnly(
             MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE,
             ScopeInterface::SCOPE_STORES,
             $store->getCode()
+        ) || $this->settingChecker->isReadOnly(
+            MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE,
+            ScopeInterface::SCOPE_WEBSITES,
+            $this->storeManager->getWebsite($websiteId)->getCode()
         )) {
             return ProvisionResult::CONFIG_LOCKED;
         }
 
-        $rows = $this->rows($storeId, (int)$store->getWebsiteId());
+        $rows = $this->rows($storeId, $websiteId);
 
         $toggle      = $rows[MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE] ?? [];
         $scriptSaved = (string)($rows[MailChimpHelper::XML_PIXEL_SCRIPT_URL][ScopeInterface::SCOPE_STORES] ?? '') !== '';
