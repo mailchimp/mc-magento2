@@ -50,6 +50,10 @@ class Mailchimpjs extends \Magento\Framework\View\Element\Template
     {
         $storeId = $this->_storeManager->getStore()->getId();
 
+        if ($this->pixelLoaderWaitsForConsent($storeId)) {
+            return null;
+        }
+
         $url = $this->_scopeConfig->getValue(
             \Ebizmarts\MailChimp\Helper\Data::XML_MAILCHIMP_JS_URL, ScopeInterface::SCOPE_STORES,
             $storeId
@@ -67,6 +71,51 @@ class Mailchimpjs extends \Magento\Framework\View\Element\Template
 
         return $url;
     }
+
+    /**
+     * Whether the Pixel loader is on this page and holds the connected site
+     * script until the shopper accepts cookies.
+     *
+     * Then this tag must not be printed: it is the same script, and it would
+     * load before the shopper accepts. The loader adds it once they do.
+     *
+     * The same three reads as Pixel\Script::getPixelConfig(), which prints the
+     * loader. If the two ever disagreed, a store view would get neither tag.
+     * Read here rather than through the helper, which is a proxy so that a
+     * page with the URL saved does not build it.
+     *
+     * Only configuration decides, so the page cache keeps one copy for every
+     * shopper, as with the loader.
+     *
+     * @param  int|string $storeId
+     * @return bool
+     */
+    private function pixelLoaderWaitsForConsent($storeId)
+    {
+        $pixelEnabled = (bool)$this->_scopeConfig->getValue(
+            \Ebizmarts\MailChimp\Helper\Data::XML_PIXEL_ENABLED_FOR_STORE,
+            ScopeInterface::SCOPE_STORES,
+            $storeId
+        );
+        if (!$pixelEnabled) {
+            return false;
+        }
+        $scriptUrl = (string)$this->_scopeConfig->getValue(
+            \Ebizmarts\MailChimp\Helper\Data::XML_PIXEL_SCRIPT_URL,
+            ScopeInterface::SCOPE_STORES,
+            $storeId
+        );
+        if ($scriptUrl === '') {
+            return false;
+        }
+
+        return (bool)$this->_scopeConfig->getValue(
+            'web/cookie/cookie_restriction',
+            ScopeInterface::SCOPE_STORE,
+            $storeId
+        );
+    }
+
     public function getRender()
     {
         return $this->_secureHTtmlRender;

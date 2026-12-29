@@ -20,8 +20,9 @@ use Magento\Store\Model\ScopeInterface;
 /**
  * Locks the Pixel toggle until the store view is connected to a Mailchimp store.
  *
- * The Pixel is turned on when a store view connects, and a merchant's explicit
- * No is never overridden. Between those two rules sits a store view that is not
+ * The Pixel is turned on for connected store views (on connection, and by the
+ * cron job in Model/Service/Pixel/DefaultOn), and a merchant's explicit No is
+ * never overridden. Between those two rules sits a store view that is not
  * connected yet: the toggle renders there, so a No could be given before there
  * is anything to attach it to, and the connection would then turn the Pixel on
  * over it.
@@ -77,7 +78,7 @@ class PixelEnabled extends Field
             $element->setComment(
                 (string)__(
                     'Available once this store view is connected to a Mailchimp store. '
-                    . 'The Pixel is then enabled automatically, and you can turn it off here.'
+                    . 'The Pixel is then turned on automatically, and you can turn it off here.'
                 )
             );
         }

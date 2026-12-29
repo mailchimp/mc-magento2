@@ -12,6 +12,9 @@
 namespace Ebizmarts\MailChimp\Model\Edge;
 
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
+use Ebizmarts\MailChimp\Model\Service\Pixel\PixelDecision;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionMarks;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
 
 /**
  * How this store view is configured, as flat scalars.
@@ -50,11 +53,28 @@ class ConfigSnapshot
     private $helper;
 
     /**
-     * @param MailChimpHelper $helper
+     * @var PixelDecision
      */
-    public function __construct(MailChimpHelper $helper)
-    {
-        $this->helper = $helper;
+    private $pixelDecision;
+
+    /**
+     * @var ProvisionMarks
+     */
+    private $provisionMarks;
+
+    /**
+     * @param MailChimpHelper $helper
+     * @param PixelDecision   $pixelDecision
+     * @param ProvisionMarks  $provisionMarks
+     */
+    public function __construct(
+        MailChimpHelper $helper,
+        PixelDecision $pixelDecision,
+        ProvisionMarks $provisionMarks
+    ) {
+        $this->helper         = $helper;
+        $this->pixelDecision  = $pixelDecision;
+        $this->provisionMarks = $provisionMarks;
     }
 
     /**
@@ -93,6 +113,10 @@ class ConfigSnapshot
             // read; the script is what has to be present for any tag to render
             // at all. A store view with the toggle on and no script renders
             // nothing, and counting it as adoption would overstate the fleet.
+            // On every report, whatever the Pixel state, so the receiving side
+            // can keep store views that share a URL and a Mailchimp store
+            // apart. The same id as px_store_id, as an integer.
+            'cfg_store_view_id'           => (int)$storeId,
             'cfg_pixel'                   => $this->flag(MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE, $storeId),
             'cfg_pixel_script'            => $this->customised(MailChimpHelper::XML_PIXEL_SCRIPT_URL, $storeId),
         ];
@@ -162,7 +186,48 @@ class ConfigSnapshot
             $snapshot['cfg_delete_action'] = $this->text(MailChimpHelper::XML_PATH_WEBHOOK_DELETE, $storeId);
         }
 
+        $reason = $this->pixelReason((int)$storeId);
+        if ($reason !== null) {
+            $snapshot['cfg_pixel_reason'] = $reason;
+        }
+
         return $snapshot;
+    }
+
+    /**
+     * Why the Pixel is off for this store view, as one of the ProvisionResult
+     * codes, or null when it is on or the cron job has not reached it yet.
+     *
+     * The job's mark holds the reason it left the Pixel off with. A store view
+     * the job found on, or turned on, and that is off now was turned off by
+     * someone since; the rules say whether by a No or by a locked value.
+     *
+     * Never lets a failure through: a missing table or a database error leaves
+     * the key out rather than the whole report.
+     *
+     * @param  int $storeId
+     * @return string|null
+     */
+    private function pixelReason(int $storeId): ?string
+    {
+        try {
+            if ($this->pixelDecision->isOn($storeId)) {
+                return null;
+            }
+
+            $mark = $this->provisionMarks->load([$storeId])[$storeId] ?? null;
+            if ($mark === null) {
+                return null;
+            }
+
+            if ($mark['state'] !== ProvisionMarks::STATE_ON && $mark['reason'] !== null) {
+                return $mark['reason'];
+            }
+
+            return $this->pixelDecision->whyItStaysOff($storeId) ?? ProvisionResult::TURNED_OFF;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     /**

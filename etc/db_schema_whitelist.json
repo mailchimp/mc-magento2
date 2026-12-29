@@ -183,5 +183,19 @@
         "constraint": {
             "PRIMARY": true
         }
+    },
+    "mailchimp_pixel_provision": {
+        "column": {
+            "store_id": true,
+            "state": true,
+            "reason": true,
+            "attempts": true,
+            "next_attempt_at": true,
+            "updated_at": true
+        },
+        "constraint": {
+            "PRIMARY": true,
+            "MAILCHIMP_PIXEL_PROVISION_STORE_ID_STORE_STORE_ID": true
+        }
     }
 }

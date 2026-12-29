@@ -57,9 +57,11 @@ class PixelStateWriter
      * @param int    $storeId
      * @param string $scriptUrl
      * @param string $scriptFragment
+     * @param bool   $cleanCache  false when the caller cleans the config cache
+     *                            itself, once for several store views
      * @return void
      */
-    public function enable(int $storeId, string $scriptUrl, string $scriptFragment): void
+    public function enable(int $storeId, string $scriptUrl, string $scriptFragment, bool $cleanCache = true): void
     {
         // 1. url — also keep the legacy mailchimpjsurl in sync so the Mailchimpjs
         // block (default.xml) loads the same script as the pixel consent-loader.
@@ -94,7 +96,9 @@ class PixelStateWriter
             $storeId
         );
 
-        $this->invalidateConfig();
+        if ($cleanCache) {
+            $this->invalidateConfig();
+        }
     }
 
     /**
@@ -130,12 +134,17 @@ class PixelStateWriter
     }
 
     /**
-     * Invalidate the config cache so changes take effect immediately.
+     * Clean the config cache so the change takes effect, and mark the page
+     * cache as outdated: pages cached before the change keep the old Pixel
+     * state until they are renewed. Marked rather than cleaned, so the admin
+     * gets Magento's usual notice and a large store's page cache is not
+     * emptied at once.
      *
      * @return void
      */
     private function invalidateConfig(): void
     {
         $this->cacheTypeList->cleanType('config');
+        $this->cacheTypeList->invalidate('full_page');
     }
 }

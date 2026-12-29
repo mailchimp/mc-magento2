@@ -329,6 +329,7 @@ class ConfigObserverPixelTest extends TestCase
                 if ($provisionThrows !== null) {
                     throw $provisionThrows;
                 }
+                return \Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult::ENABLED;
             }
         );
 
