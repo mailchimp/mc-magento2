@@ -108,7 +108,7 @@ class ConnectedSiteProvisioner
         $scriptFragment = '';
 
         [$foreignId, $scriptUrl, $scriptFragment, $lookupFailed] =
-            $this->resolveFromEcommerceStore($api, $mailchimpStoreId);
+            $this->resolveFromEcommerceStore($api, $mailchimpStoreId, $storeId);
 
         // Fallback: create (or retrieve) a connected site manually.
         //
@@ -120,7 +120,7 @@ class ConnectedSiteProvisioner
         // one thing; reaching it automatically, for every second store view
         // connected on a shared host, is another.
         if (!$foreignId && !$boundSiteOnly) {
-            [$foreignId, $scriptUrl] = $this->resolveFromConnectedSites($api, $mailchimpStoreId, $domain);
+            [$foreignId, $scriptUrl] = $this->resolveFromConnectedSites($api, $mailchimpStoreId, $domain, $storeId);
         }
 
         if (!$foreignId) {
@@ -128,7 +128,8 @@ class ConnectedSiteProvisioner
                 // The lookup itself failed, so whether the store has a site of
                 // its own is unknown: not the shared-host case below. The error
                 // was logged where it was caught. Nothing is written.
-                $this->helper->log(
+                $this->logWhyThePixelStaysOff(
+                    $storeId,
                     'The API request to Mailchimp Store ' . $mailchimpStoreId
                     . ' failed in Magento Store View ' . $storeId
                     . '. Turning Pixel on manually on the configuration page will attempt the request again'
@@ -140,7 +141,8 @@ class ConnectedSiteProvisioner
                 // An expected outcome rather than a failure: the host already
                 // has an attributing site. The Pixel stays off and nothing is
                 // written, which leaves the toggle free of a value nobody chose.
-                $this->helper->log(
+                $this->logWhyThePixelStaysOff(
+                    $storeId,
                     'ConnectedSiteProvisioner: no connected site bound to Mailchimp store '
                     . $mailchimpStoreId . ' for store ' . $storeId
                     . ' — leaving the Pixel off. One host attributes through one site.'
@@ -160,7 +162,7 @@ class ConnectedSiteProvisioner
         try {
             $api->call('/connected-sites/' . $foreignId . '/actions/enable-pixel', [], \Mailchimp::POST);
         } catch (\Mailchimp_Error | \Mailchimp_HttpError $e) {
-            $this->helper->log('ConnectedSiteProvisioner: enable-pixel failed: ' . $e->getMessage());
+            $this->helper->log('ConnectedSiteProvisioner: enable-pixel failed: ' . $e->getMessage(), $storeId);
 
             // On the connection hook, save nothing. Saving the script would set
             // the toggle to Yes for a Pixel Mailchimp never turned on, and the
@@ -169,7 +171,8 @@ class ConnectedSiteProvisioner
             // provisionPixelIfNeeded()). With nothing saved the toggle stays No,
             // and the merchant's own Yes calls enable-pixel again.
             if ($boundSiteOnly) {
-                $this->helper->log(
+                $this->logWhyThePixelStaysOff(
+                    $storeId,
                     'ConnectedSiteProvisioner: leaving the Pixel off for store ' . $storeId
                     . ' because enable-pixel failed. Turning it on in the admin will try again.'
                 );
@@ -183,12 +186,13 @@ class ConnectedSiteProvisioner
         if (!$scriptUrl && $scriptFragment) {
             if (preg_match('/src=["\']([^"\']+)["\']/', $scriptFragment, $m)) {
                 $scriptUrl = $m[1];
-                $this->helper->log('ConnectedSiteProvisioner: script_url extracted from fragment: ' . $scriptUrl);
+                $this->helper->log('ConnectedSiteProvisioner: script_url extracted from fragment: ' . $scriptUrl, $storeId);
             }
         }
 
         if (!$scriptUrl) {
-            $this->helper->log(
+            $this->logWhyThePixelStaysOff(
+                $storeId,
                 'ConnectedSiteProvisioner: no script_url for store ' . $storeId .
                 ' — keeping existing DB value. enable-pixel was still called.'
             );
@@ -201,7 +205,10 @@ class ConnectedSiteProvisioner
                 $site           = $api->call('/connected-sites/' . $foreignId, [], \Mailchimp::GET);
                 $scriptFragment = $site['site_script']['fragment'] ?? '';
             } catch (\Mailchimp_Error | \Mailchimp_HttpError $e) {
-                $this->helper->log('ConnectedSiteProvisioner: GET /connected-sites fragment fallback failed: ' . $e->getMessage());
+                $this->helper->log(
+                    'ConnectedSiteProvisioner: GET /connected-sites fragment fallback failed: ' . $e->getMessage(),
+                    $storeId
+                );
             }
         }
 
@@ -217,9 +224,10 @@ class ConnectedSiteProvisioner
      *
      * @param object $api
      * @param string $mailchimpStoreId
+     * @param int    $storeId          Magento store view, for the log
      * @return array{0: string|null, 1: string|null, 2: string, 3: bool}
      */
-    private function resolveFromEcommerceStore($api, string $mailchimpStoreId): array
+    private function resolveFromEcommerceStore($api, string $mailchimpStoreId, int $storeId): array
     {
         try {
             $storeData = $api->ecommerce->stores->get($mailchimpStoreId);
@@ -231,7 +239,7 @@ class ConnectedSiteProvisioner
                 return [$foreignId, $scriptUrl, $fragment, false];
             }
         } catch (\Mailchimp_Error | \Mailchimp_HttpError $e) {
-            $this->helper->log('ConnectedSiteProvisioner: GET /ecommerce/stores failed: ' . $e->getMessage());
+            $this->helper->log('ConnectedSiteProvisioner: GET /ecommerce/stores failed: ' . $e->getMessage(), $storeId);
 
             return [null, null, '', true];
         }
@@ -247,9 +255,10 @@ class ConnectedSiteProvisioner
      * @param object $api
      * @param string $mailchimpStoreId
      * @param string $domain
+     * @param int    $storeId          Magento store view, for the log
      * @return array{0: string|null, 1: string|null}
      */
-    private function resolveFromConnectedSites($api, string $mailchimpStoreId, string $domain): array
+    private function resolveFromConnectedSites($api, string $mailchimpStoreId, string $domain, int $storeId): array
     {
         $foreignId = null;
         $scriptUrl = null;
@@ -262,7 +271,7 @@ class ConnectedSiteProvisioner
             $foreignId = $response['foreign_id'] ?? null;
             $scriptUrl = $response['site_script']['url'] ?? null;
         } catch (\Mailchimp_Error | \Mailchimp_HttpError $e) {
-            $this->helper->log('ConnectedSiteProvisioner: POST /connected-sites failed: ' . $e->getMessage());
+            $this->helper->log('ConnectedSiteProvisioner: POST /connected-sites failed: ' . $e->getMessage(), $storeId);
         }
 
         // POST failed (e.g. "already exists") — use mailchimpStoreId as foreign_id
@@ -277,11 +286,35 @@ class ConnectedSiteProvisioner
                 $scriptUrl = $site['site_script']['url'] ?? null;
             } catch (\Mailchimp_Error | \Mailchimp_HttpError $e) {
                 $this->helper->log(
-                    'ConnectedSiteProvisioner: GET /connected-sites/' . $foreignId . ' failed: ' . $e->getMessage()
+                    'ConnectedSiteProvisioner: GET /connected-sites/' . $foreignId . ' failed: ' . $e->getMessage(),
+                    $storeId
                 );
             }
         }
 
         return [$foreignId ?: null, $scriptUrl];
+    }
+
+    /**
+     * Log why a store view is left with the Pixel off, where it will be read.
+     *
+     * The module's own log is off by default ("Enable log"), so on most
+     * installs it alone records nothing. These lines also go to Magento's
+     * system log, which is always written, and carry the store view so the
+     * module's flag is read for the store view concerned rather than for the
+     * admin request's own scope.
+     *
+     * @param int    $storeId
+     * @param string $message
+     * @return void
+     */
+    private function logWhyThePixelStaysOff(int $storeId, string $message): void
+    {
+        $this->helper->log($message, $storeId);
+
+        $logger = $this->helper->getLogger();
+        if ($logger) {
+            $logger->warning($message);
+        }
     }
 }

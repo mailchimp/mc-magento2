@@ -15,6 +15,7 @@ use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Magento\Backend\Block\Template\Context;
 use Magento\Config\Block\System\Config\Form\Field;
 use Magento\Framework\Data\Form\Element\AbstractElement;
+use Magento\Store\Model\ScopeInterface;
 
 /**
  * Locks the Pixel toggle until the store view is connected to a Mailchimp store.
@@ -81,6 +82,20 @@ class PixelEnabled extends Field
             );
         }
 
+        // Single-store mode draws this field on the Default Config page, which
+        // fills it with the default-scope value. The Pixel's state lives at the
+        // store view (the backend model saves the choice there too), so that is
+        // the value to show; otherwise the form reads No while the Pixel is on.
+        if ($storeId !== null && $this->isDrawnOnTheDefaultPage()) {
+            $element->setValue(
+                $this->_scopeConfig->getValue(
+                    MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE,
+                    ScopeInterface::SCOPE_STORES,
+                    $storeId
+                )
+            );
+        }
+
         return parent::render($element);
     }
 
@@ -109,12 +124,24 @@ class PixelEnabled extends Field
             return (int)$storeId;
         }
 
-        if ($this->_storeManager->isSingleStoreMode()) {
+        if ($this->isDrawnOnTheDefaultPage()) {
             $store = $this->_storeManager->getDefaultStoreView();
 
             return $store ? (int)$store->getId() : null;
         }
 
         return null;
+    }
+
+    /**
+     * Single-store mode, on the page with no `store` parameter.
+     *
+     * @return bool
+     */
+    private function isDrawnOnTheDefaultPage(): bool
+    {
+        $storeId = $this->getRequest()->getParam('store');
+
+        return ($storeId === null || $storeId === '') && $this->_storeManager->isSingleStoreMode();
     }
 }
