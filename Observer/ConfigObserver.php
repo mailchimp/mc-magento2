@@ -15,9 +15,12 @@ namespace Ebizmarts\MailChimp\Observer;
 
 use Ebizmarts\MailChimp\Model\Service\Admin\ConnectedSiteProvisioner;
 use Ebizmarts\MailChimp\Model\Service\Pixel\NewConnectionQueue;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
 use Magento\Framework\App\Config\ReinitableConfigInterface;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Framework\Event\Observer as EventObserver;
+use Magento\Framework\Message\ManagerInterface;
 use Magento\Framework\UrlInterface;
 
 class ConfigObserver implements ObserverInterface
@@ -46,6 +49,10 @@ class ConfigObserver implements ObserverInterface
      * @var NewConnectionQueue
      */
     private $newConnectionQueue;
+    /**
+     * @var ManagerInterface|null
+     */
+    private $messageManager;
 
     /**
      * ConfigObserver constructor.
@@ -55,6 +62,7 @@ class ConfigObserver implements ObserverInterface
      * @param ConnectedSiteProvisioner $connectedSiteProvisioner
      * @param ReinitableConfigInterface $reinitableConfig
      * @param NewConnectionQueue $newConnectionQueue
+     * @param ManagerInterface|null $messageManager
      */
     public function __construct(
         \Magento\Store\Model\StoreManager $storeManager,
@@ -62,7 +70,8 @@ class ConfigObserver implements ObserverInterface
         \Ebizmarts\MailChimp\Helper\Data $helper,
         ConnectedSiteProvisioner $connectedSiteProvisioner,
         ReinitableConfigInterface $reinitableConfig,
-        NewConnectionQueue $newConnectionQueue
+        NewConnectionQueue $newConnectionQueue,
+        ?ManagerInterface $messageManager = null
     ) {
         $this->_helper                  = $helper;
         $this->_storeManager            = $storeManager;
@@ -70,6 +79,7 @@ class ConfigObserver implements ObserverInterface
         $this->connectedSiteProvisioner = $connectedSiteProvisioner;
         $this->reinitableConfig         = $reinitableConfig;
         $this->newConnectionQueue       = $newConnectionQueue;
+        $this->messageManager           = $messageManager;
     }
 
     public function execute(EventObserver $observer)
@@ -204,12 +214,33 @@ class ConfigObserver implements ObserverInterface
             $domain  = parse_url($baseUrl, PHP_URL_HOST);
 
             try {
-                $this->connectedSiteProvisioner->provision((int)$storeId, $mailchimpStoreId, $domain);
+                $result = $this->connectedSiteProvisioner->provision((int)$storeId, $mailchimpStoreId, $domain);
+                if ($result === ProvisionResult::ENABLE_FAILED) {
+                    // Nothing was saved, and the Yes stays: the next save of
+                    // this section tries again. Said here, on the page the
+                    // merchant just saved, because the log is off by default.
+                    $this->messageManager()->addErrorMessage(__(
+                        'Mailchimp could not turn the Pixel on for the store view %1. Save the configuration again to retry.',
+                        $store->getName()
+                    ));
+                }
             } catch (\Exception $e) {
                 $message = 'ConfigObserver: pixel provisioning failed for store ' . $storeId . ': ' . $e->getMessage();
                 $this->logProvisioningFailure((int)$storeId, $message);
             }
         }
+    }
+
+    /**
+     * @return ManagerInterface
+     */
+    private function messageManager(): ManagerInterface
+    {
+        if ($this->messageManager === null) {
+            $this->messageManager = ObjectManager::getInstance()->get(ManagerInterface::class);
+        }
+
+        return $this->messageManager;
     }
 
     /**

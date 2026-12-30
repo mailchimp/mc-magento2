@@ -14,9 +14,11 @@ namespace Ebizmarts\MailChimp\Test\Unit\Observer;
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Service\Admin\ConnectedSiteProvisioner;
 use Ebizmarts\MailChimp\Model\Service\Pixel\NewConnectionQueue;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
 use Ebizmarts\MailChimp\Observer\ConfigObserver;
 use Magento\Framework\App\Config\ReinitableConfigInterface;
 use Magento\Framework\Event\Observer as EventObserver;
+use Magento\Framework\Message\ManagerInterface;
 use Magento\Framework\Registry;
 use Magento\Framework\UrlInterface;
 use Magento\Store\Model\Store;
@@ -45,7 +47,8 @@ class ConfigObserverPixelTest extends TestCase
     private function makeObserver(
         array $stores,
         array $configMap,
-        ConnectedSiteProvisioner $provisioner
+        ConnectedSiteProvisioner $provisioner,
+        ?ManagerInterface $messageManager = null
     ): ConfigObserver {
         $storeManager = $this->createMock(StoreManager::class);
         $storeManager->method('getStores')->willReturn($stores);
@@ -69,8 +72,49 @@ class ConfigObserverPixelTest extends TestCase
             $helper,
             $provisioner,
             $reinitableConfig,
-            new NewConnectionQueue()
+            new NewConnectionQueue(),
+            $messageManager ?? $this->createMock(ManagerInterface::class)
         );
+    }
+
+    /**
+     * A merchant's own Yes that Mailchimp refused saves nothing, so the page
+     * the merchant just saved says so, for that store view.
+     */
+    public function testAFailedEnablePixelOnTheMerchantsYesShowsAnErrorInTheAdmin(): void
+    {
+        $store = $this->makeStore(1, 'https://shop.example.com/');
+        $store->method('getName')->willReturn('French');
+
+        $provisioner = $this->createMock(ConnectedSiteProvisioner::class);
+        $provisioner->method('provision')->willReturn(ProvisionResult::ENABLE_FAILED);
+
+        $messages = $this->createMock(ManagerInterface::class);
+        $messages->expects($this->once())
+            ->method('addErrorMessage')
+            ->with($this->callback(function ($message) {
+                return (string)$message === 'Mailchimp could not turn the Pixel on for the store view French. '
+                    . 'Save the configuration again to retry.';
+            }));
+
+        $this->makeObserver([1 => $store], [1 => [
+            MailChimpHelper::XML_MAILCHIMP_STORE         => 'mc-store-abc',
+            MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE => '1',
+        ]], $provisioner, $messages)->execute($this->createMock(EventObserver::class));
+    }
+
+    public function testASuccessfulEnablePixelOnTheMerchantsYesShowsNoError(): void
+    {
+        $provisioner = $this->createMock(ConnectedSiteProvisioner::class);
+        $provisioner->method('provision')->willReturn(ProvisionResult::ENABLED);
+
+        $messages = $this->createMock(ManagerInterface::class);
+        $messages->expects($this->never())->method('addErrorMessage');
+
+        $this->makeObserver([1 => $this->makeStore(1)], [1 => [
+            MailChimpHelper::XML_MAILCHIMP_STORE         => 'mc-store-abc',
+            MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE => '1',
+        ]], $provisioner, $messages)->execute($this->createMock(EventObserver::class));
     }
 
     public function testProvisionIsCalledWhenPixelEnabledAndNotYetProvisioned(): void
