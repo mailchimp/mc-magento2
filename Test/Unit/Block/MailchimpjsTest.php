@@ -94,7 +94,7 @@ class MailchimpjsTest extends TestCase
     public function testTheScriptWaitsForConsentWhenThePixelIsOff(): void
     {
         $this->assertSame(
-            ['scriptUrl' => self::JS_URL, 'websiteId' => 4, 'restrictionMode' => true],
+            ['scriptUrl' => self::JS_URL, 'websiteId' => 4, 'restrictionMode' => true, 'autotrack' => false],
             $this->makeBlock(false, self::JS_URL, true)->getConsentConfig()
         );
     }
@@ -102,7 +102,7 @@ class MailchimpjsTest extends TestCase
     public function testTheScriptWaitsForConsentWhenThePixelScriptUrlIsNotSaved(): void
     {
         $this->assertSame(
-            ['scriptUrl' => self::JS_URL, 'websiteId' => 4, 'restrictionMode' => true],
+            ['scriptUrl' => self::JS_URL, 'websiteId' => 4, 'restrictionMode' => true, 'autotrack' => true],
             $this->makeBlock(true, '', true)->getConsentConfig()
         );
     }
@@ -110,6 +110,16 @@ class MailchimpjsTest extends TestCase
     public function testNothingWaitsForConsentWhenCookieRestrictionIsOff(): void
     {
         $this->assertNull($this->makeBlock(false, self::JS_URL, false)->getConsentConfig());
+    }
+
+    /**
+     * A store view set to No loads the flag that keeps Mailchimp's script from
+     * tracking it, whatever Mailchimp's side says.
+     */
+    public function testAStoreViewSetToNoIsPixelOff(): void
+    {
+        $this->assertTrue($this->makeBlock(false, self::JS_URL, false)->isPixelOff());
+        $this->assertFalse($this->makeBlock(true, self::JS_URL, false)->isPixelOff());
     }
 
     /**

@@ -102,6 +102,9 @@ class Mailchimpjs extends \Magento\Framework\View\Element\Template
             'scriptUrl'       => (string)$url,
             'websiteId'       => (int)$store->getWebsiteId(),
             'restrictionMode' => true,
+            // false keeps Mailchimp's script from tracking a store view set
+            // to No, as isPixelOff() does for the plain tag.
+            'autotrack'       => !$this->isPixelOff(),
         ];
     }
 
@@ -111,6 +114,37 @@ class Mailchimpjs extends \Magento\Framework\View\Element\Template
     public function getConsentLoaderUrl()
     {
         return $this->getViewFileUrl('Ebizmarts_MailChimp::js/pixel/consent-loader.js');
+    }
+
+    /**
+     * Whether this store view's Pixel is set to No.
+     *
+     * Mailchimp turns the Pixel on per connected site, and the store views that
+     * share a Mailchimp store share its site. So where another of them says
+     * Yes, or Mailchimp's side is still on, the site script would start the
+     * Pixel here too. On such a store view the template loads a flag the script
+     * reads first, and nothing is tracked; popups still show.
+     *
+     * Read from the configuration on every render, so a No saved before this
+     * version is honoured without saving it again.
+     *
+     * @return bool
+     */
+    public function isPixelOff()
+    {
+        return !$this->_scopeConfig->getValue(
+            \Ebizmarts\MailChimp\Helper\Data::XML_PIXEL_ENABLED_FOR_STORE,
+            ScopeInterface::SCOPE_STORES,
+            $this->_storeManager->getStore()->getId()
+        );
+    }
+
+    /**
+     * @return string
+     */
+    public function getNoAutotrackUrl()
+    {
+        return $this->getViewFileUrl('Ebizmarts_MailChimp::js/pixel/no-autotrack.js');
     }
 
     /**

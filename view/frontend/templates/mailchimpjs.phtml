@@ -21,5 +21,9 @@ $render = $block->getRender();
 <script type="application/json" id="mc-connected-site-config"><?= /* @noEscape */ json_encode($consentConfig, JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 <script src="<?= $escaper->escapeUrl($block->getConsentLoaderUrl()) ?>"></script>
 <?php elseif ($url): ?>
+<?php if ($block->isPixelOff()): ?>
+<?php // Before the site script, which reads it when it starts the Pixel. ?>
+<script src="<?= $escaper->escapeUrl($block->getNoAutotrackUrl()) ?>"></script>
+<?php endif; ?>
     <?= /* @noEscape */ $render->renderTag('script',['type'=>'text/javascript','src'=>$escaper->escapeUrl($url),'defer'=>'defer'],"\n",true); ?>
 <?php endif; ?>

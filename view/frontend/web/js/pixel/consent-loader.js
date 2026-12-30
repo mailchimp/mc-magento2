@@ -50,7 +50,9 @@
  * script still waits for consent where cookie restriction mode is on: the
  * `mailchimp.block.mcjs` block then prints its own island,
  * <script id="mc-connected-site-config">, and this file. That island only adds
- * the script; nothing here starts the SDK for it.
+ * the script; nothing here starts the SDK for it. On a store view set to No
+ * it carries `autotrack: false`, and the flag Mailchimp's script reads when it
+ * starts the Pixel is set first (see no-autotrack.js).
  *
  * Mailchimp's site script can run twice on one page: the
  * `mailchimp.block.mcjs` block prints it, and injectPixel() adds it again.
@@ -329,6 +331,9 @@
     }
 
     function injectAndStart(scriptUrl) {
+        if (config.autotrack === false) {
+            window.disable_mailchimp_pixel_autotrack = true;
+        }
         injectPixel(scriptUrl);
         if (startsSdk && claimForPage('sdk-start')) {
             startSdk();
