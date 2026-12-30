@@ -24,6 +24,9 @@ use Magento\Store\Model\StoreManagerInterface;
  *     provisions again and calls enable-pixel
  *     (ConfigObserver::provisionPixelIfNeeded() skips a store view with a
  *     script saved);
+ *   - the store view is marked off in the cron job's table, so the job that
+ *     turns the Pixel on by default does not turn it on again. Without the
+ *     script, PixelDecision cannot tell this No from a value nobody chose;
  *   - disable-pixel is called on the bound site only when none of the store
  *     views sharing the Mailchimp store says Yes. Where one does, Mailchimp's
  *     side stays on for it, and the store view set to No sends nothing because
@@ -56,18 +59,26 @@ class TurnOff
     private $pixelStateWriter;
 
     /**
+     * @var ProvisionMarks
+     */
+    private $marks;
+
+    /**
      * @param MailChimpHelper       $helper
      * @param StoreManagerInterface $storeManager
      * @param PixelStateWriter      $pixelStateWriter
+     * @param ProvisionMarks        $marks
      */
     public function __construct(
         MailChimpHelper $helper,
         StoreManagerInterface $storeManager,
-        PixelStateWriter $pixelStateWriter
+        PixelStateWriter $pixelStateWriter,
+        ProvisionMarks $marks
     ) {
         $this->helper           = $helper;
         $this->storeManager     = $storeManager;
         $this->pixelStateWriter = $pixelStateWriter;
+        $this->marks            = $marks;
     }
 
     /**
@@ -78,6 +89,7 @@ class TurnOff
     public function turnOff(int $storeId): array
     {
         $this->pixelStateWriter->disable($storeId);
+        $this->markOff($storeId);
 
         $mailchimpStoreId = (string)$this->helper->getConfigValue(MailChimpHelper::XML_MAILCHIMP_STORE, $storeId);
         if ($mailchimpStoreId === '') {
@@ -122,6 +134,19 @@ class TurnOff
         );
 
         return [self::DISABLED, []];
+    }
+
+    /**
+     * Whatever Mailchimp answers: the No is the merchant's, and the job must
+     * not undo it. The attempts the job already made are kept.
+     *
+     * @param  int $storeId
+     * @return void
+     */
+    private function markOff(int $storeId): void
+    {
+        $attempts = (int)($this->marks->load([$storeId])[$storeId]['attempts'] ?? 0);
+        $this->marks->markOff($storeId, ProvisionResult::TURNED_OFF, $attempts);
     }
 
     /**

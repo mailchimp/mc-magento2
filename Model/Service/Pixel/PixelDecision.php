@@ -27,10 +27,12 @@ use Magento\Store\Model\StoreManagerInterface;
  *
  * A store view stays off when any of these holds:
  *
- *   1. its own row is `0` and its script is saved. Nothing in the module
- *      clears the script when the Pixel is turned off, so a store view that
- *      had the Pixel and was set to No keeps it. A `0` without a script is
- *      not a No: up to 103.4.86 an untouched Save Config could write it;
+ *   1. its own row is `0` and its script is saved. Up to 103.4.90 nothing
+ *      cleared the script when the Pixel was turned off, so a store view that
+ *      had the Pixel and was set to No before then keeps it. A `0` without a
+ *      script is not a No: up to 103.4.86 an untouched Save Config could write
+ *      it. A No saved since then clears the script, and TurnOff marks the
+ *      store view off in ProvisionMarks so the job does not reach this check;
  *   2. a `0` at website scope with the script saved. That is where a No went
  *      in single-store mode before the backend model moved it to the store
  *      view, and where config:set puts a website value;

@@ -15,9 +15,11 @@ use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Service\Admin\ConnectedSiteProvisioner;
 use Ebizmarts\MailChimp\Model\Service\Pixel\DefaultOn;
 use Ebizmarts\MailChimp\Model\Service\Pixel\PixelDecision;
+use Ebizmarts\MailChimp\Model\Service\Pixel\PixelStateWriter;
 use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionMarks;
 use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
 use Ebizmarts\MailChimp\Model\Service\Pixel\RetryPolicy;
+use Ebizmarts\MailChimp\Model\Service\Pixel\TurnOff;
 use Magento\Framework\App\Cache\TypeListInterface;
 use Magento\Framework\Notification\NotifierInterface;
 use Magento\Store\Model\Store;
@@ -243,6 +245,68 @@ class DefaultOnTest extends TestCase
         $this->job([1, 2])->run(self::NOW);
 
         $this->assertSame([], $this->provisioned);
+    }
+
+    /**
+     * @return array
+     */
+    public static function beforeTheJobProvider(): array
+    {
+        return [
+            'no mark yet'  => [null],
+            'a due retry'  => [
+                ['state' => 'retry', 'reason' => 'lookup_failed', 'attempts' => 2, 'next_attempt_at' => self::NOW - 1],
+            ],
+        ];
+    }
+
+    /**
+     * A No clears the store view's script, so PixelDecision sees a `0` that
+     * nobody chose (whyItStaysOff() answers null here). The job keeps the No
+     * because of the mark TurnOff leaves.
+     *
+     * @dataProvider beforeTheJobProvider
+     */
+    public function testANoSavedBeforeTheJobHandledTheStoreViewIsKept(?array $mark): void
+    {
+        if ($mark !== null) {
+            $this->marks->rows[1] = $mark;
+        }
+
+        $this->turnOff()->turnOff(1);
+        $this->job([1, 2])->run(self::NOW);
+
+        $this->assertNotContains(1, $this->provisioned);
+        $this->assertSame('off', $this->marks->rows[1]['state']);
+        $this->assertSame(ProvisionResult::TURNED_OFF, $this->marks->rows[1]['reason']);
+        $this->assertSame($mark['attempts'] ?? 0, $this->marks->rows[1]['attempts']);
+    }
+
+    /**
+     * Store views 1 and 2 share a Mailchimp store and 2 says Yes, so the No
+     * on 1 calls nothing in Mailchimp.
+     *
+     * @return TurnOff
+     */
+    private function turnOff(): TurnOff
+    {
+        $helper = $this->getMockBuilder(MailChimpHelper::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getApi', 'getConfigValue', 'isStoreConnected', 'log', 'getLogger'])
+            ->getMock();
+        $helper->expects($this->never())->method('getApi');
+        $helper->method('getConfigValue')->willReturnCallback(function ($path, $id) {
+            if ($path === MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE) {
+                return $id === 2 ? '1' : '0';
+            }
+            return 'mc-store';
+        });
+        $helper->method('isStoreConnected')->willReturn(true);
+
+        $storeManager = $this->createMock(StoreManagerInterface::class);
+        $storeManager->method('getStores')->willReturn([1 => new \stdClass(), 2 => new \stdClass()]);
+
+        return new TurnOff($helper, $storeManager, $this->createMock(PixelStateWriter::class), $this->marks);
     }
 
     // ── Retries ──────────────────────────────────────────────────────────────

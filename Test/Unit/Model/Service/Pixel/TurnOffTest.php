@@ -13,13 +13,16 @@ namespace Ebizmarts\MailChimp\Test\Unit\Model\Service\Pixel;
 
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Service\Pixel\PixelStateWriter;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionMarks;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
 use Ebizmarts\MailChimp\Model\Service\Pixel\TurnOff;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 
 /**
  * A No reaches Mailchimp only when no store view sharing the Mailchimp store
- * says Yes, and always clears the store view's own saved script.
+ * says Yes, and always clears the store view's own saved script and marks it
+ * off for the cron job.
  */
 class TurnOffTest extends TestCase
 {
@@ -34,6 +37,9 @@ class TurnOffTest extends TestCase
 
     /** @var int[] */
     private $cleared = [];
+
+    /** @var array<int, array> the job's marks, by store view */
+    private $marks = [];
 
     /**
      * @param array            $storeViews  id => [mailchimp store, connected, pixel]
@@ -115,7 +121,15 @@ class TurnOffTest extends TestCase
             $this->cleared[] = $storeId;
         });
 
-        return new TurnOff($helper, $storeManager, $writer);
+        $marks = $this->createMock(ProvisionMarks::class);
+        $marks->method('load')->willReturnCallback(function (array $ids) {
+            return array_intersect_key($this->marks, array_flip($ids));
+        });
+        $marks->method('markOff')->willReturnCallback(function ($storeId, $reason, $attempts) {
+            $this->marks[$storeId] = ['state' => 'off', 'reason' => $reason, 'attempts' => $attempts];
+        });
+
+        return new TurnOff($helper, $storeManager, $writer, $marks);
     }
 
     public function testTheLastStoreViewSayingYesTurnsItOffInMailchimp(): void
@@ -221,5 +235,48 @@ class TurnOffTest extends TestCase
         $this->assertSame([TurnOff::FAILED, []], $result);
         $this->assertCount(1, $this->warned);
         $this->assertStringContainsString('could not turn it off in Mailchimp for store view 1', $this->warned[0]);
+    }
+
+    /**
+     * @return array
+     */
+    public static function everyOutcomeProvider(): array
+    {
+        return [
+            'turned off in Mailchimp'   => [[1 => [self::MC_STORE, true, false]], null, null],
+            'kept on for another view'  => [[1 => [self::MC_STORE, true, false], 2 => [self::MC_STORE, true, true]], null, null],
+            'no Mailchimp store'        => [[1 => [null, false, false]], null, null],
+            'no bound site'             => [[1 => [self::MC_STORE, true, false]], null, ['connected_site' => []]],
+            'Mailchimp fails'           => [
+                [1 => [self::MC_STORE, true, false]],
+                new \Mailchimp_Error('/', 'POST', '', 'Bad Request', 'nope'),
+                null,
+            ],
+        ];
+    }
+
+    /**
+     * Without the script, the cron job could not tell this No from a value
+     * nobody chose, so the store view is marked off for it whatever Mailchimp
+     * answers.
+     *
+     * @dataProvider everyOutcomeProvider
+     */
+    public function testTheStoreViewIsMarkedOffForTheJob(array $storeViews, ?\Throwable $error, ?array $answer): void
+    {
+        $this->marks = [];
+
+        $this->turnOff($storeViews, $error, $answer)->turnOff(1);
+
+        $this->assertSame([1 => ['state' => 'off', 'reason' => ProvisionResult::TURNED_OFF, 'attempts' => 0]], $this->marks);
+    }
+
+    public function testTheJobsAttemptsAreKept(): void
+    {
+        $this->marks = [1 => ['state' => 'retry', 'reason' => ProvisionResult::LOOKUP_FAILED, 'attempts' => 3]];
+
+        $this->turnOff([1 => [self::MC_STORE, true, false]])->turnOff(1);
+
+        $this->assertSame(['state' => 'off', 'reason' => ProvisionResult::TURNED_OFF, 'attempts' => 3], $this->marks[1]);
     }
 }
