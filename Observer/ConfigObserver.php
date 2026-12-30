@@ -15,9 +15,15 @@ namespace Ebizmarts\MailChimp\Observer;
 
 use Ebizmarts\MailChimp\Model\Service\Admin\ConnectedSiteProvisioner;
 use Ebizmarts\MailChimp\Model\Service\Pixel\NewConnectionQueue;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionMarks;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
+use Ebizmarts\MailChimp\Model\Service\Pixel\TurnedOffQueue;
+use Ebizmarts\MailChimp\Model\Service\Pixel\TurnOff;
 use Magento\Framework\App\Config\ReinitableConfigInterface;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Framework\Event\Observer as EventObserver;
+use Magento\Framework\Message\ManagerInterface;
 use Magento\Framework\UrlInterface;
 
 class ConfigObserver implements ObserverInterface
@@ -46,6 +52,22 @@ class ConfigObserver implements ObserverInterface
      * @var NewConnectionQueue
      */
     private $newConnectionQueue;
+    /**
+     * @var ManagerInterface|null
+     */
+    private $messageManager;
+    /**
+     * @var TurnedOffQueue|null
+     */
+    private $turnedOffQueue;
+    /**
+     * @var TurnOff|null
+     */
+    private $turnOff;
+    /**
+     * @var ProvisionMarks|null
+     */
+    private $provisionMarks;
 
     /**
      * ConfigObserver constructor.
@@ -55,6 +77,10 @@ class ConfigObserver implements ObserverInterface
      * @param ConnectedSiteProvisioner $connectedSiteProvisioner
      * @param ReinitableConfigInterface $reinitableConfig
      * @param NewConnectionQueue $newConnectionQueue
+     * @param ManagerInterface|null $messageManager
+     * @param TurnedOffQueue|null $turnedOffQueue
+     * @param TurnOff|null $turnOff
+     * @param ProvisionMarks|null $provisionMarks
      */
     public function __construct(
         \Magento\Store\Model\StoreManager $storeManager,
@@ -62,7 +88,11 @@ class ConfigObserver implements ObserverInterface
         \Ebizmarts\MailChimp\Helper\Data $helper,
         ConnectedSiteProvisioner $connectedSiteProvisioner,
         ReinitableConfigInterface $reinitableConfig,
-        NewConnectionQueue $newConnectionQueue
+        NewConnectionQueue $newConnectionQueue,
+        ?ManagerInterface $messageManager = null,
+        ?TurnedOffQueue $turnedOffQueue = null,
+        ?TurnOff $turnOff = null,
+        ?ProvisionMarks $provisionMarks = null
     ) {
         $this->_helper                  = $helper;
         $this->_storeManager            = $storeManager;
@@ -70,6 +100,10 @@ class ConfigObserver implements ObserverInterface
         $this->connectedSiteProvisioner = $connectedSiteProvisioner;
         $this->reinitableConfig         = $reinitableConfig;
         $this->newConnectionQueue       = $newConnectionQueue;
+        $this->messageManager           = $messageManager;
+        $this->turnedOffQueue           = $turnedOffQueue;
+        $this->turnOff                  = $turnOff;
+        $this->provisionMarks           = $provisionMarks;
     }
 
     public function execute(EventObserver $observer)
@@ -97,6 +131,69 @@ class ConfigObserver implements ObserverInterface
         // same request -- and if Mailchimp returned no fragment, provisioned a
         // second time, without the bound-site-only rule.
         $this->provisionNewConnections();
+        $this->turnOffInMailchimp();
+    }
+
+    /**
+     * Tell Mailchimp about the store views this save set to No.
+     *
+     * PixelEnabled::afterSave() queues them, for the reason given on
+     * provisionNewConnections(). TurnOff turns Mailchimp's side off only when
+     * no store view sharing the Mailchimp store says Yes; the admin is told
+     * when it stays on for others, or when Mailchimp could not be reached. In
+     * both cases the store view's own pages send nothing.
+     *
+     * A failure never fails the save.
+     *
+     * @return void
+     */
+    private function turnOffInMailchimp(): void
+    {
+        $queue = $this->turnedOffQueue ?? ObjectManager::getInstance()->get(TurnedOffQueue::class);
+        $storeIds = $queue->drain();
+        if (!$storeIds) {
+            return;
+        }
+        $turnOff = $this->turnOff ?? ObjectManager::getInstance()->get(TurnOff::class);
+
+        foreach ($storeIds as $storeId) {
+            try {
+                [$result, $sayingYes] = $turnOff->turnOff((int)$storeId);
+            } catch (\Throwable $e) {
+                $this->logProvisioningFailure(
+                    (int)$storeId,
+                    'ConfigObserver: could not turn the Pixel off for store ' . $storeId . ': ' . $e->getMessage()
+                );
+                continue;
+            }
+
+            if ($result === TurnOff::KEPT_FOR) {
+                $this->messageManager()->addNoticeMessage(__(
+                    // phpcs:ignore Generic.Files.LineLength.TooLong
+                    'The Pixel is off for the store view %1, which sends no Pixel events. Mailchimp keeps it on for the store views that share its Mailchimp store and say Yes: %2.',
+                    $this->storeViewName((int)$storeId),
+                    implode(', ', array_map([$this, 'storeViewName'], $sayingYes))
+                ));
+            } elseif ($result === TurnOff::FAILED) {
+                $this->messageManager()->addWarningMessage(__(
+                    'Mailchimp could not turn the Pixel off for the store view %1. Its pages send no Pixel events.',
+                    $this->storeViewName((int)$storeId)
+                ));
+            }
+        }
+    }
+
+    /**
+     * @param  int $storeId
+     * @return string
+     */
+    private function storeViewName(int $storeId): string
+    {
+        try {
+            return (string)$this->_storeManager->getStore($storeId)->getName();
+        } catch (\Exception $e) {
+            return (string)$storeId;
+        }
     }
 
     /**
@@ -204,12 +301,50 @@ class ConfigObserver implements ObserverInterface
             $domain  = parse_url($baseUrl, PHP_URL_HOST);
 
             try {
-                $this->connectedSiteProvisioner->provision((int)$storeId, $mailchimpStoreId, $domain);
+                // A Yes with no script saved is usually a Yes after a No, which
+                // cleared the script and marked the store view off for the
+                // default-on job. Without that mark, the job tries again if
+                // this attempt fails.
+                $this->provisionMarks()->clearTurnedOff((int)$storeId);
+                $result = $this->connectedSiteProvisioner->provision((int)$storeId, $mailchimpStoreId, $domain);
+                if ($result === ProvisionResult::ENABLE_FAILED) {
+                    // Nothing was saved, and the Yes stays: the next save of
+                    // this section tries again. Said here, on the page the
+                    // merchant just saved, because the log is off by default.
+                    $this->messageManager()->addErrorMessage(__(
+                        'Mailchimp could not turn the Pixel on for the store view %1. Save the configuration again to retry.',
+                        $store->getName()
+                    ));
+                }
             } catch (\Exception $e) {
                 $message = 'ConfigObserver: pixel provisioning failed for store ' . $storeId . ': ' . $e->getMessage();
                 $this->logProvisioningFailure((int)$storeId, $message);
             }
         }
+    }
+
+    /**
+     * @return ProvisionMarks
+     */
+    private function provisionMarks(): ProvisionMarks
+    {
+        if ($this->provisionMarks === null) {
+            $this->provisionMarks = ObjectManager::getInstance()->get(ProvisionMarks::class);
+        }
+
+        return $this->provisionMarks;
+    }
+
+    /**
+     * @return ManagerInterface
+     */
+    private function messageManager(): ManagerInterface
+    {
+        if ($this->messageManager === null) {
+            $this->messageManager = ObjectManager::getInstance()->get(ManagerInterface::class);
+        }
+
+        return $this->messageManager;
     }
 
     /**

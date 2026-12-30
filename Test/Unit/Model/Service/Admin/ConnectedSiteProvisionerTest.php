@@ -20,14 +20,12 @@ use PHPUnit\Framework\TestCase;
 /**
  * What the provisioner saves when Mailchimp refuses to turn the Pixel on.
  *
- * The connection hook (bound site only) must save nothing then. Saving the
- * script sets the toggle to Yes for a Pixel Mailchimp never enabled, and the
- * toggle cannot fix it: a later Yes provisions only a store view with no script
- * saved. With nothing saved the toggle stays No, and the merchant's own Yes
- * calls enable-pixel again -- which is what "log-only, the merchant can turn it
- * on by hand" relies on.
- *
- * A merchant's own Yes keeps the behaviour it has had since the Pixel shipped.
+ * Nothing is saved then, on the connection hook (bound site only) and on a
+ * merchant's own Yes alike. Saving the script would leave a Pixel Mailchimp
+ * never enabled looking on, and nothing would retry it: a later save provisions
+ * only a store view with no script saved. With nothing saved, the connection
+ * hook leaves the toggle No and the merchant's own Yes calls enable-pixel
+ * again; after a merchant's own Yes, every later save of the section does.
  *
  * The same goes for the store lookup before it: a failed lookup saves nothing
  * and is logged as a failed request, not as the shared-host case, which is
@@ -233,18 +231,44 @@ class ConnectedSiteProvisionerTest extends TestCase
     }
 
     /**
-     * Deliberately unchanged: a merchant's own Yes still saves the script when
-     * enable-pixel fails, as it has since the Pixel shipped. Changing that
-     * path is outside 103.4.87.
+     * @dataProvider mailchimpFailureProvider
      */
-    public function testAMerchantsOwnYesStillSavesTheScriptWhenEnablePixelFails(): void
+    public function testAFailedEnablePixelOnAMerchantsOwnYesSavesNothing(\Throwable $error): void
+    {
+        $writer = $this->createMock(PixelStateWriter::class);
+        $writer->expects($this->never())->method('enable');
+
+        $result = $this->provisioner($error, $writer)
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', false);
+
+        $this->assertSame(ProvisionResult::ENABLE_FAILED, $result);
+    }
+
+    /**
+     * The toggle keeps the merchant's Yes, so the line says what retries it.
+     */
+    public function testAFailedEnablePixelOnAMerchantsOwnYesSaysASaveRetries(): void
     {
         $error = new \Mailchimp_Error('/', 'POST', '', 'Bad Request', 'nope');
 
+        $this->provisioner($error, $this->createMock(PixelStateWriter::class))
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', false);
+
+        $this->assertStringContainsString('enable-pixel failed', $this->logged[0]);
+        $this->assertStringContainsString('store ' . self::STORE_ID, $this->logged[1]);
+        $this->assertStringContainsString('Saving the Mailchimp configuration again will try again', $this->logged[1]);
+        $this->assertSame([$this->logged[1]], $this->warned);
+    }
+
+    public function testASuccessfulEnablePixelOnAMerchantsOwnYesSavesTheScript(): void
+    {
         $writer = $this->createMock(PixelStateWriter::class);
         $writer->expects($this->once())->method('enable')->with(self::STORE_ID, self::URL, self::FRAGMENT);
 
-        $this->provisioner($error, $writer)->provision(self::STORE_ID, self::MC_STORE, 'example.com', false);
+        $result = $this->provisioner(null, $writer)
+            ->provision(self::STORE_ID, self::MC_STORE, 'example.com', false);
+
+        $this->assertSame(ProvisionResult::ENABLED, $result);
     }
 
     // ── Where the reason is written ──────────────────────────────────

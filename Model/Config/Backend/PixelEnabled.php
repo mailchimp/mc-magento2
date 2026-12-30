@@ -13,7 +13,9 @@ namespace Ebizmarts\MailChimp\Model\Config\Backend;
 
 use Magento\Framework\App\Cache\TypeListInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Ebizmarts\MailChimp\Model\Service\Pixel\TurnedOffQueue;
 use Magento\Framework\App\Config\Value;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Data\Collection\AbstractDb;
 use Magento\Framework\Model\Context;
 use Magento\Framework\Model\ResourceModel\AbstractResource;
@@ -68,6 +70,11 @@ class PixelEnabled extends Value
     private $storeManager;
 
     /**
+     * @var TurnedOffQueue|null
+     */
+    private $turnedOffQueue;
+
+    /**
      * @param Context               $context
      * @param Registry              $registry
      * @param ScopeConfigInterface  $config
@@ -76,6 +83,7 @@ class PixelEnabled extends Value
      * @param AbstractResource|null $resource
      * @param AbstractDb|null       $resourceCollection
      * @param array                 $data
+     * @param TurnedOffQueue|null   $turnedOffQueue
      */
     public function __construct(
         Context $context,
@@ -85,9 +93,11 @@ class PixelEnabled extends Value
         StoreManagerInterface $storeManager,
         ?AbstractResource $resource = null,
         ?AbstractDb $resourceCollection = null,
-        array $data = []
+        array $data = [],
+        ?TurnedOffQueue $turnedOffQueue = null
     ) {
-        $this->storeManager = $storeManager;
+        $this->storeManager   = $storeManager;
+        $this->turnedOffQueue = $turnedOffQueue;
         parent::__construct($context, $registry, $config, $cacheTypeList, $resource, $resourceCollection, $data);
     }
 
@@ -110,8 +120,9 @@ class PixelEnabled extends Value
     /**
      * A change from the form turns the Pixel on or off, and pages cached
      * before it keep the old state, so the page cache is marked as outdated.
-     * The form's No does not go through PixelStateWriter, which does the same
-     * for the other paths.
+     *
+     * A change to No is also queued, so that Mailchimp is told once the save
+     * is committed (Observer\ConfigObserver, through TurnOff).
      *
      * @return $this
      */
@@ -119,9 +130,25 @@ class PixelEnabled extends Value
     {
         if ($this->isValueChanged()) {
             $this->cacheTypeList->invalidate('full_page');
+
+            if (!$this->getValue() && $this->getScope() === ScopeInterface::SCOPE_STORES) {
+                $this->turnedOffQueue()->add((int)$this->getScopeId());
+            }
         }
 
         return parent::afterSave();
+    }
+
+    /**
+     * @return TurnedOffQueue
+     */
+    private function turnedOffQueue(): TurnedOffQueue
+    {
+        if ($this->turnedOffQueue === null) {
+            $this->turnedOffQueue = ObjectManager::getInstance()->get(TurnedOffQueue::class);
+        }
+
+        return $this->turnedOffQueue;
     }
 
     /**

@@ -40,7 +40,7 @@ use Magento\Framework\Exception\LocalizedException;
  *
  *   4. Persist via PixelStateWriter (url → fragment → enabled_for_store=1).
  *      Skipped when no new scriptUrl was retrieved (keeps existing DB value),
- *      and, for the connection hook ($boundSiteOnly), when step 3 failed.
+ *      and when step 3 failed.
  *
  * Binding semantics (learned in production):
  *   A connected-site binds to a store only via the auto-nest on creation when
@@ -84,8 +84,7 @@ class ConnectedSiteProvisioner
      * @param string $mailchimpStoreId Mailchimp ecommerce store ID
      * @param string $domain           Store domain (e.g. "example.com")
      * @param bool   $boundSiteOnly    The connection hook's mode: use only the
-     *                                 site bound to the Mailchimp store, and save
-     *                                 nothing unless Mailchimp enabled the Pixel.
+     *                                 site bound to the Mailchimp store.
      *                                 A merchant's own Yes passes false.
      * @param bool   $cleanCache       Clean the config cache after saving. The
      *                                 cron job passes false and cleans it once
@@ -170,20 +169,24 @@ class ConnectedSiteProvisioner
         } catch (\Mailchimp_Error | \Mailchimp_HttpError $e) {
             $this->helper->log('ConnectedSiteProvisioner: enable-pixel failed: ' . $e->getMessage(), $storeId);
 
-            // On the connection hook, save nothing. Saving the script would set
-            // the toggle to Yes for a Pixel Mailchimp never turned on, and the
-            // merchant could not fix it from the toggle: a later Yes provisions
-            // only a store view with no script saved (ConfigObserver::
-            // provisionPixelIfNeeded()). With nothing saved the toggle stays No,
-            // and the merchant's own Yes calls enable-pixel again.
-            if ($boundSiteOnly) {
-                $this->logWhyThePixelStaysOff(
-                    $storeId,
-                    'ConnectedSiteProvisioner: leaving the Pixel off for store ' . $storeId
-                    . ' because enable-pixel failed. Turning it on in the admin will try again.'
-                );
-                return ProvisionResult::ENABLE_FAILED;
-            }
+            // Save nothing, whoever asked. Saving the script would leave a
+            // Pixel Mailchimp never turned on looking on, and nothing would
+            // retry it: a later save provisions only a store view with no
+            // script saved (ConfigObserver::provisionPixelIfNeeded()).
+            //
+            // On the connection hook the toggle then stays No, and the
+            // merchant's own Yes calls enable-pixel again. After the merchant's
+            // own Yes the toggle keeps that Yes with no script, so every later
+            // save of the Mailchimp section calls it again.
+            $this->logWhyThePixelStaysOff(
+                $storeId,
+                'ConnectedSiteProvisioner: leaving the Pixel off for store ' . $storeId
+                . ' because enable-pixel failed. '
+                . ($boundSiteOnly
+                    ? 'Turning it on in the admin will try again.'
+                    : 'Saving the Mailchimp configuration again will try again.')
+            );
+            return ProvisionResult::ENABLE_FAILED;
         }
 
         // ── Step 3: persist ───────────────────────────────────────────────────

@@ -12,6 +12,7 @@
 namespace Ebizmarts\MailChimp\Test\Unit\Model\Config\Backend;
 
 use Ebizmarts\MailChimp\Model\Config\Backend\PixelEnabled;
+use Ebizmarts\MailChimp\Model\Service\Pixel\TurnedOffQueue;
 use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Model\AbstractModel;
 use Magento\Store\Api\Data\StoreInterface;
@@ -156,6 +157,46 @@ class PixelEnabledTest extends TestCase
     public function testAnUnchangedSaveLeavesThePageCacheAlone(): void
     {
         $this->assertSame(0, $this->pageCacheInvalidationsOnSave('0', '0'));
+    }
+
+    // ── A change to No is queued for Mailchimp ───────────────────────
+
+    /**
+     * @return int[] the store views queued by one save
+     */
+    private function queuedOnSave(string $posted, string $resolved): array
+    {
+        $backend = $this->backend('417', $posted, $resolved);
+        $backend->setScope('stores');
+        $backend->setScopeId(3);
+
+        $cache = new \ReflectionProperty(\Magento\Framework\App\Config\Value::class, 'cacheTypeList');
+        $cache->setAccessible(true);
+        $cache->setValue($backend, $this->createMock(\Magento\Framework\App\Cache\TypeListInterface::class));
+
+        $queue = new TurnedOffQueue();
+        $property = new \ReflectionProperty(PixelEnabled::class, 'turnedOffQueue');
+        $property->setAccessible(true);
+        $property->setValue($backend, $queue);
+
+        $backend->afterSave();
+
+        return $queue->drain();
+    }
+
+    public function testAChangeToNoIsQueued(): void
+    {
+        $this->assertSame([3], $this->queuedOnSave('0', '1'));
+    }
+
+    public function testAChangeToYesIsNotQueued(): void
+    {
+        $this->assertSame([], $this->queuedOnSave('1', '0'));
+    }
+
+    public function testAnUnchangedNoIsNotQueued(): void
+    {
+        $this->assertSame([], $this->queuedOnSave('0', '0'));
     }
 
     // ── Single-store mode ────────────────────────────────────────────

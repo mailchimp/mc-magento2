@@ -14,9 +14,14 @@ namespace Ebizmarts\MailChimp\Test\Unit\Observer;
 use Ebizmarts\MailChimp\Helper\Data as MailChimpHelper;
 use Ebizmarts\MailChimp\Model\Service\Admin\ConnectedSiteProvisioner;
 use Ebizmarts\MailChimp\Model\Service\Pixel\NewConnectionQueue;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionMarks;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
+use Ebizmarts\MailChimp\Model\Service\Pixel\TurnedOffQueue;
+use Ebizmarts\MailChimp\Model\Service\Pixel\TurnOff;
 use Ebizmarts\MailChimp\Observer\ConfigObserver;
 use Magento\Framework\App\Config\ReinitableConfigInterface;
 use Magento\Framework\Event\Observer as EventObserver;
+use Magento\Framework\Message\ManagerInterface;
 use Magento\Framework\Registry;
 use Magento\Framework\UrlInterface;
 use Magento\Store\Model\Store;
@@ -45,7 +50,9 @@ class ConfigObserverPixelTest extends TestCase
     private function makeObserver(
         array $stores,
         array $configMap,
-        ConnectedSiteProvisioner $provisioner
+        ConnectedSiteProvisioner $provisioner,
+        ?ManagerInterface $messageManager = null,
+        ?ProvisionMarks $marks = null
     ): ConfigObserver {
         $storeManager = $this->createMock(StoreManager::class);
         $storeManager->method('getStores')->willReturn($stores);
@@ -69,8 +76,96 @@ class ConfigObserverPixelTest extends TestCase
             $helper,
             $provisioner,
             $reinitableConfig,
-            new NewConnectionQueue()
+            new NewConnectionQueue(),
+            $messageManager ?? $this->createMock(ManagerInterface::class),
+            new TurnedOffQueue(),
+            $this->createMock(TurnOff::class),
+            $marks ?? $this->createMock(ProvisionMarks::class)
         );
+    }
+
+    /**
+     * A merchant's own Yes that Mailchimp refused saves nothing, so the page
+     * the merchant just saved says so, for that store view.
+     */
+    public function testAFailedEnablePixelOnTheMerchantsYesShowsAnErrorInTheAdmin(): void
+    {
+        $store = $this->makeStore(1, 'https://shop.example.com/');
+        $store->method('getName')->willReturn('French');
+
+        $provisioner = $this->createMock(ConnectedSiteProvisioner::class);
+        $provisioner->method('provision')->willReturn(ProvisionResult::ENABLE_FAILED);
+
+        $messages = $this->createMock(ManagerInterface::class);
+        $messages->expects($this->once())
+            ->method('addErrorMessage')
+            ->with($this->callback(function ($message) {
+                return (string)$message === 'Mailchimp could not turn the Pixel on for the store view French. '
+                    . 'Save the configuration again to retry.';
+            }));
+
+        $this->makeObserver([1 => $store], [1 => [
+            MailChimpHelper::XML_MAILCHIMP_STORE         => 'mc-store-abc',
+            MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE => '1',
+        ]], $provisioner, $messages)->execute($this->createMock(EventObserver::class));
+    }
+
+    public function testASuccessfulEnablePixelOnTheMerchantsYesShowsNoError(): void
+    {
+        $provisioner = $this->createMock(ConnectedSiteProvisioner::class);
+        $provisioner->method('provision')->willReturn(ProvisionResult::ENABLED);
+
+        $messages = $this->createMock(ManagerInterface::class);
+        $messages->expects($this->never())->method('addErrorMessage');
+
+        $this->makeObserver([1 => $this->makeStore(1)], [1 => [
+            MailChimpHelper::XML_MAILCHIMP_STORE         => 'mc-store-abc',
+            MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE => '1',
+        ]], $provisioner, $messages)->execute($this->createMock(EventObserver::class));
+    }
+
+    /**
+     * A Yes after a No: the No cleared the script and marked the store view
+     * off for the default-on job. The Yes drops that mark, so the job tries
+     * again if this attempt fails.
+     */
+    public function testAYesThatProvisionsDropsTheMarkANoLeft(): void
+    {
+        $provisioner = $this->createMock(ConnectedSiteProvisioner::class);
+        $provisioner->method('provision')->willReturn(ProvisionResult::ENABLE_FAILED);
+
+        $marks = $this->createMock(ProvisionMarks::class);
+        $marks->expects($this->once())->method('clearTurnedOff')->with(1);
+
+        $store = $this->makeStore(1);
+        $store->method('getName')->willReturn('French');
+
+        $this->makeObserver([1 => $store], [1 => [
+            MailChimpHelper::XML_MAILCHIMP_STORE         => 'mc-store-abc',
+            MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE => '1',
+        ]], $provisioner, null, $marks)->execute($this->createMock(EventObserver::class));
+    }
+
+    public function testAStoreViewAlreadyProvisionedKeepsItsMark(): void
+    {
+        $provisioner = $this->createMock(ConnectedSiteProvisioner::class);
+        $provisioner->expects($this->never())->method('provision');
+
+        $marks = $this->createMock(ProvisionMarks::class);
+        $marks->expects($this->never())->method('clearTurnedOff');
+
+        $this->makeObserver([1 => $this->makeStore(1), 2 => $this->makeStore(2)], [
+            1 => [
+                MailChimpHelper::XML_MAILCHIMP_STORE         => 'mc-store-abc',
+                MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE => '1',
+                MailChimpHelper::XML_PIXEL_SCRIPT_FRAGMENT   => '<script>',
+                MailChimpHelper::XML_PIXEL_SCRIPT_URL        => 'https://example.com/s.js',
+            ],
+            2 => [
+                MailChimpHelper::XML_MAILCHIMP_STORE         => 'mc-store-abc',
+                MailChimpHelper::XML_PIXEL_ENABLED_FOR_STORE => '0',
+            ],
+        ], $provisioner, null, $marks)->execute($this->createMock(EventObserver::class));
     }
 
     public function testProvisionIsCalledWhenPixelEnabledAndNotYetProvisioned(): void
@@ -225,7 +320,11 @@ class ConfigObserverPixelTest extends TestCase
             $helper,
             $provisioner,
             $reinitableConfig,
-            new NewConnectionQueue()
+            new NewConnectionQueue(),
+            $this->createMock(ManagerInterface::class),
+            new TurnedOffQueue(),
+            $this->createMock(TurnOff::class),
+            $this->createMock(ProvisionMarks::class)
         );
 
         // Must NOT throw
@@ -348,7 +447,18 @@ class ConfigObserverPixelTest extends TestCase
         }
 
         return [
-            new ConfigObserver($storeManager, $registry, $helper, $provisioner, $reinitableConfig, $queue),
+            new ConfigObserver(
+                $storeManager,
+                $registry,
+                $helper,
+                $provisioner,
+                $reinitableConfig,
+                $queue,
+                $this->createMock(ManagerInterface::class),
+                new TurnedOffQueue(),
+                $this->createMock(TurnOff::class),
+                $this->createMock(ProvisionMarks::class)
+            ),
             $queue,
         ];
     }
@@ -496,5 +606,85 @@ class ConfigObserverPixelTest extends TestCase
             ],
             $this->provisioned
         );
+    }
+
+    // ── A store view set to No ───────────────────────────────────────
+
+    /**
+     * @param  array            $turnOffAnswer what TurnOff::turnOff() answers
+     * @param  ManagerInterface $messages
+     * @return ConfigObserver
+     */
+    private function observerForATurnOff(array $turnOffAnswer, ManagerInterface $messages): ConfigObserver
+    {
+        $names = [1 => 'English', 2 => 'French', 3 => 'German'];
+        $storeManager = $this->createMock(StoreManager::class);
+        $storeManager->method('getStores')->willReturn([]);
+        $storeManager->method('getStore')->willReturnCallback(function ($id) use ($names) {
+            $store = $this->createMock(Store::class);
+            $store->method('getName')->willReturn($names[$id]);
+            return $store;
+        });
+
+        $registry = $this->createMock(Registry::class);
+        $registry->method('registry')->willReturn(null);
+
+        $queue = new TurnedOffQueue();
+        $queue->add(1);
+
+        $turnOff = $this->createMock(TurnOff::class);
+        $turnOff->expects($this->once())->method('turnOff')->with(1)->willReturn($turnOffAnswer);
+
+        return new ConfigObserver(
+            $storeManager,
+            $registry,
+            $this->createMock(MailChimpHelper::class),
+            $this->createMock(ConnectedSiteProvisioner::class),
+            $this->createMock(ReinitableConfigInterface::class),
+            new NewConnectionQueue(),
+            $messages,
+            $queue,
+            $turnOff,
+            $this->createMock(ProvisionMarks::class)
+        );
+    }
+
+    public function testAStoreViewSetToNoWhileOthersSayYesIsExplainedInTheAdmin(): void
+    {
+        $messages = $this->createMock(ManagerInterface::class);
+        $messages->expects($this->once())
+            ->method('addNoticeMessage')
+            ->with($this->callback(function ($message) {
+                return (string)$message === 'The Pixel is off for the store view English, which sends no Pixel '
+                    . 'events. Mailchimp keeps it on for the store views that share its Mailchimp store and say '
+                    . 'Yes: French, German.';
+            }));
+
+        $this->observerForATurnOff([TurnOff::KEPT_FOR, [2, 3]], $messages)
+            ->execute($this->createMock(EventObserver::class));
+    }
+
+    public function testAFailedTurnOffIsAWarningInTheAdmin(): void
+    {
+        $messages = $this->createMock(ManagerInterface::class);
+        $messages->expects($this->once())
+            ->method('addWarningMessage')
+            ->with($this->callback(function ($message) {
+                return (string)$message === 'Mailchimp could not turn the Pixel off for the store view English. '
+                    . 'Its pages send no Pixel events.';
+            }));
+
+        $this->observerForATurnOff([TurnOff::FAILED, []], $messages)
+            ->execute($this->createMock(EventObserver::class));
+    }
+
+    public function testATurnOffInMailchimpSaysNothing(): void
+    {
+        $messages = $this->createMock(ManagerInterface::class);
+        $messages->expects($this->never())->method('addNoticeMessage');
+        $messages->expects($this->never())->method('addWarningMessage');
+
+        $this->observerForATurnOff([TurnOff::DISABLED, []], $messages)
+            ->execute($this->createMock(EventObserver::class));
     }
 }
