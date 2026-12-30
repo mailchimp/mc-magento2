@@ -39,7 +39,7 @@
                 </field>
                 <field id="apikey" translate="label" type="obscure" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
                     <label>API Key</label>
-                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <backend_model>Ebizmarts\MailChimp\Model\Config\Backend\ApiKey</backend_model>
                     <depends>
                         <field id="*/*/active">1</field>
                     </depends>
