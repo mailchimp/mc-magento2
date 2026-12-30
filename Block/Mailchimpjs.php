@@ -73,6 +73,60 @@ class Mailchimpjs extends \Magento\Framework\View\Element\Template
     }
 
     /**
+     * Where the shopper must accept cookies first, the data the consent loader
+     * needs to add the connected site script once they do; null where the tag
+     * is printed as it is, or not at all.
+     *
+     * Only for a store view whose Pixel loader is not on the page, as with the
+     * Pixel off: where it is, getJsUrl() is null and the loader adds the
+     * script itself. The script also brings Mailchimp's popups and sets
+     * Mailchimp's cookies, so it waits whether the Pixel is on or off.
+     *
+     * Only configuration decides, so the page cache keeps one copy for every
+     * shopper; consent is read in the browser.
+     *
+     * @return array{scriptUrl: string, websiteId: int, restrictionMode: bool}|null
+     */
+    public function getConsentConfig()
+    {
+        $url = $this->getJsUrl();
+        if (!$url) {
+            return null;
+        }
+        $store = $this->_storeManager->getStore();
+        if (!$this->cookieRestrictionMode($store->getId())) {
+            return null;
+        }
+
+        return [
+            'scriptUrl'       => (string)$url,
+            'websiteId'       => (int)$store->getWebsiteId(),
+            'restrictionMode' => true,
+        ];
+    }
+
+    /**
+     * @return string
+     */
+    public function getConsentLoaderUrl()
+    {
+        return $this->getViewFileUrl('Ebizmarts_MailChimp::js/pixel/consent-loader.js');
+    }
+
+    /**
+     * @param  int|string $storeId
+     * @return bool
+     */
+    private function cookieRestrictionMode($storeId)
+    {
+        return (bool)$this->_scopeConfig->getValue(
+            'web/cookie/cookie_restriction',
+            ScopeInterface::SCOPE_STORE,
+            $storeId
+        );
+    }
+
+    /**
      * Whether the Pixel loader is on this page and holds the connected site
      * script until the shopper accepts cookies.
      *
@@ -109,11 +163,7 @@ class Mailchimpjs extends \Magento\Framework\View\Element\Template
             return false;
         }
 
-        return (bool)$this->_scopeConfig->getValue(
-            'web/cookie/cookie_restriction',
-            ScopeInterface::SCOPE_STORE,
-            $storeId
-        );
+        return $this->cookieRestrictionMode($storeId);
     }
 
     public function getRender()

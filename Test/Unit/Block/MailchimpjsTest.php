@@ -25,6 +25,9 @@ use PHPUnit\Framework\TestCase;
  * The connected site script tag is left out only where the Pixel loader holds
  * the same script until the shopper accepts cookies: Pixel on, its script URL
  * saved, and cookie restriction mode on. Anywhere else it is printed as before.
+ *
+ * With cookie restriction mode on and no Pixel loader on the page, the script
+ * waits for consent too: the block hands it to the consent loader instead.
  */
 class MailchimpjsTest extends TestCase
 {
@@ -37,6 +40,7 @@ class MailchimpjsTest extends TestCase
     {
         $store = $this->createMock(Store::class);
         $store->method('getId')->willReturn(1);
+        $store->method('getWebsiteId')->willReturn(4);
 
         $storeManager = $this->createMock(StoreManagerInterface::class);
         $storeManager->method('getStore')->willReturn($store);
@@ -83,5 +87,37 @@ class MailchimpjsTest extends TestCase
     public function testTagWhenThePixelScriptUrlIsNotSaved(): void
     {
         $this->assertSame(self::JS_URL, $this->makeBlock(true, '', true)->getJsUrl());
+    }
+
+    // ── Waiting for consent without the Pixel loader ─────────────────────────
+
+    public function testTheScriptWaitsForConsentWhenThePixelIsOff(): void
+    {
+        $this->assertSame(
+            ['scriptUrl' => self::JS_URL, 'websiteId' => 4, 'restrictionMode' => true],
+            $this->makeBlock(false, self::JS_URL, true)->getConsentConfig()
+        );
+    }
+
+    public function testTheScriptWaitsForConsentWhenThePixelScriptUrlIsNotSaved(): void
+    {
+        $this->assertSame(
+            ['scriptUrl' => self::JS_URL, 'websiteId' => 4, 'restrictionMode' => true],
+            $this->makeBlock(true, '', true)->getConsentConfig()
+        );
+    }
+
+    public function testNothingWaitsForConsentWhenCookieRestrictionIsOff(): void
+    {
+        $this->assertNull($this->makeBlock(false, self::JS_URL, false)->getConsentConfig());
+    }
+
+    /**
+     * The Pixel loader already holds the script there; a second island would
+     * load it twice.
+     */
+    public function testNothingWaitsHereWhenThePixelLoaderHoldsTheScript(): void
+    {
+        $this->assertNull($this->makeBlock(true, self::JS_URL, true)->getConsentConfig());
     }
 }

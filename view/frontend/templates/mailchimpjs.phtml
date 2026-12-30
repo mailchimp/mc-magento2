@@ -13,6 +13,13 @@ $render = $block->getRender();
       // that state a merchant sees in their own browser console, and it is not
       // the reason the connected-site script is missing. No tag says the same
       // thing without inviting the wrong investigation. ?>
-<?php if ($url): ?>
+<?php $consentConfig = $block->getConsentConfig(); ?>
+<?php if ($consentConfig): ?>
+<?php // The shopper must accept cookies first: the consent loader adds the
+      // script once they do, as it does for the Pixel. Its own island, so the
+      // Pixel's scripts don't take it for theirs. ?>
+<script type="application/json" id="mc-connected-site-config"><?= /* @noEscape */ json_encode($consentConfig, JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
+<script src="<?= $escaper->escapeUrl($block->getConsentLoaderUrl()) ?>"></script>
+<?php elseif ($url): ?>
     <?= /* @noEscape */ $render->renderTag('script',['type'=>'text/javascript','src'=>$escaper->escapeUrl($url),'defer'=>'defer'],"\n",true); ?>
 <?php endif; ?>
