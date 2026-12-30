@@ -26,7 +26,8 @@ use Magento\Store\Model\StoreManagerInterface;
  *     script saved);
  *   - the store view is marked off in the cron job's table, so the job that
  *     turns the Pixel on by default does not turn it on again. Without the
- *     script, PixelDecision cannot tell this No from a value nobody chose;
+ *     script, PixelDecision cannot tell this No from a value nobody chose.
+ *     A later Yes drops the mark (ConfigObserver::provisionPixelIfNeeded());
  *   - disable-pixel is called on the bound site only when none of the store
  *     views sharing the Mailchimp store says Yes. Where one does, Mailchimp's
  *     side stays on for it, and the store view set to No sends nothing because

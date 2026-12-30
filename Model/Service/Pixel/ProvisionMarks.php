@@ -114,6 +114,26 @@ class ProvisionMarks
     }
 
     /**
+     * Drop the mark a No left, so a Yes puts the store view back in the job's
+     * hands: if turning the Pixel on fails, the job tries again. A store view
+     * marked off for any other reason keeps its mark.
+     *
+     * @param  int $storeId
+     * @return void
+     */
+    public function clearTurnedOff(int $storeId): void
+    {
+        $this->resource->getConnection()->delete(
+            $this->resource->getTableName(self::TABLE),
+            [
+                'store_id = ?' => $storeId,
+                'state = ?'    => self::STATE_OFF,
+                'reason = ?'   => ProvisionResult::TURNED_OFF,
+            ]
+        );
+    }
+
+    /**
      * @param  int         $storeId
      * @param  string      $state
      * @param  string|null $reason

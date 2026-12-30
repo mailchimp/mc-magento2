@@ -91,6 +91,15 @@ class DefaultOnTest extends TestCase
             {
                 $this->rows[$storeId] = ['state' => 'retry', 'reason' => $reason, 'attempts' => $attempts, 'next_attempt_at' => $nextAttemptAt];
             }
+
+            public function clearTurnedOff(int $storeId): void
+            {
+                if (($this->rows[$storeId]['state'] ?? null) === 'off'
+                    && $this->rows[$storeId]['reason'] === 'turned_off'
+                ) {
+                    unset($this->rows[$storeId]);
+                }
+            }
         };
     }
 
@@ -280,6 +289,20 @@ class DefaultOnTest extends TestCase
         $this->assertSame('off', $this->marks->rows[1]['state']);
         $this->assertSame(ProvisionResult::TURNED_OFF, $this->marks->rows[1]['reason']);
         $this->assertSame($mark['attempts'] ?? 0, $this->marks->rows[1]['attempts']);
+    }
+
+    /**
+     * The No, then a Yes whose enable-pixel failed: ConfigObserver dropped the
+     * mark, so the job takes the store view up again.
+     */
+    public function testAYesAfterANoHandsTheStoreViewBackToTheJob(): void
+    {
+        $this->turnOff()->turnOff(1);
+        $this->marks->clearTurnedOff(1);
+        $this->job([1, 2])->run(self::NOW);
+
+        $this->assertContains(1, $this->provisioned);
+        $this->assertSame('on', $this->marks->rows[1]['state']);
     }
 
     /**

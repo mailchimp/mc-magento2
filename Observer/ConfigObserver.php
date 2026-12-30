@@ -15,6 +15,7 @@ namespace Ebizmarts\MailChimp\Observer;
 
 use Ebizmarts\MailChimp\Model\Service\Admin\ConnectedSiteProvisioner;
 use Ebizmarts\MailChimp\Model\Service\Pixel\NewConnectionQueue;
+use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionMarks;
 use Ebizmarts\MailChimp\Model\Service\Pixel\ProvisionResult;
 use Ebizmarts\MailChimp\Model\Service\Pixel\TurnedOffQueue;
 use Ebizmarts\MailChimp\Model\Service\Pixel\TurnOff;
@@ -63,6 +64,10 @@ class ConfigObserver implements ObserverInterface
      * @var TurnOff|null
      */
     private $turnOff;
+    /**
+     * @var ProvisionMarks|null
+     */
+    private $provisionMarks;
 
     /**
      * ConfigObserver constructor.
@@ -75,6 +80,7 @@ class ConfigObserver implements ObserverInterface
      * @param ManagerInterface|null $messageManager
      * @param TurnedOffQueue|null $turnedOffQueue
      * @param TurnOff|null $turnOff
+     * @param ProvisionMarks|null $provisionMarks
      */
     public function __construct(
         \Magento\Store\Model\StoreManager $storeManager,
@@ -85,7 +91,8 @@ class ConfigObserver implements ObserverInterface
         NewConnectionQueue $newConnectionQueue,
         ?ManagerInterface $messageManager = null,
         ?TurnedOffQueue $turnedOffQueue = null,
-        ?TurnOff $turnOff = null
+        ?TurnOff $turnOff = null,
+        ?ProvisionMarks $provisionMarks = null
     ) {
         $this->_helper                  = $helper;
         $this->_storeManager            = $storeManager;
@@ -96,6 +103,7 @@ class ConfigObserver implements ObserverInterface
         $this->messageManager           = $messageManager;
         $this->turnedOffQueue           = $turnedOffQueue;
         $this->turnOff                  = $turnOff;
+        $this->provisionMarks           = $provisionMarks;
     }
 
     public function execute(EventObserver $observer)
@@ -293,6 +301,11 @@ class ConfigObserver implements ObserverInterface
             $domain  = parse_url($baseUrl, PHP_URL_HOST);
 
             try {
+                // A Yes with no script saved is usually a Yes after a No, which
+                // cleared the script and marked the store view off for the
+                // default-on job. Without that mark, the job tries again if
+                // this attempt fails.
+                $this->provisionMarks()->clearTurnedOff((int)$storeId);
                 $result = $this->connectedSiteProvisioner->provision((int)$storeId, $mailchimpStoreId, $domain);
                 if ($result === ProvisionResult::ENABLE_FAILED) {
                     // Nothing was saved, and the Yes stays: the next save of
@@ -308,6 +321,18 @@ class ConfigObserver implements ObserverInterface
                 $this->logProvisioningFailure((int)$storeId, $message);
             }
         }
+    }
+
+    /**
+     * @return ProvisionMarks
+     */
+    private function provisionMarks(): ProvisionMarks
+    {
+        if ($this->provisionMarks === null) {
+            $this->provisionMarks = ObjectManager::getInstance()->get(ProvisionMarks::class);
+        }
+
+        return $this->provisionMarks;
     }
 
     /**
