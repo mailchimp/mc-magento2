@@ -1,5 +1,55 @@
 # Changelog
 
+## [103.4.90](https://github.com/mailchimp/mc-magento2/tree/103.4.90)
+
+[Full Changelog](https://github.com/mailchimp/mc-magento2/compare/103.4.89...103.4.90)
+
+**After upgrading:** once the Pixel is on, refresh the page cache. Pages cached
+before that keep the old script until they are refreshed or expire, and with
+cookie restriction mode on they can load the Pixel before the shopper accepts
+cookies.
+
+**Implemented enhancements:**
+
+- Turn the Pixel on for every connected store view, once, unless someone chose No [\#2435](https://github.com/mailchimp/mc-magento2/pull/2435)
+
+  The Pixel was turned on only when a store view connected. Store views
+  connected before 103.4.87, store views that inherit their Mailchimp store
+  and store views created later were left off. A new cron job,
+  `ebizmarts_pixel_default_on`, turns the Pixel on for each of them once, and
+  never over a No: a store view set to No, a `0` saved at website or default
+  scope, or a value fixed in `env.php` or `config.php` stays off. Disabled
+  store views are skipped until they are enabled.
+
+  Each store view gets one mark in the new table `mailchimp_pixel_provision`,
+  so a No given after the job turned the Pixel on stays. A failed request is
+  tried again later, up to about 41 hours. One admin notification per run
+  names the store views turned on and says where to turn the Pixel off. The
+  page cache is marked as invalidated when the Pixel is turned on or off.
+
+  The hourly status report says why the Pixel is off for a store view, and
+  which store view it reports for.
+
+**Fixed bugs:**
+
+- Save the Pixel choice at the store view in single-store mode, and log why it stays off [\#2434](https://github.com/mailchimp/mc-magento2/pull/2434)
+
+  In single-store mode a No for the Pixel was saved where it had no effect, or
+  not saved at all, and the Pixel stayed on. The configuration page also
+  showed the wrong value. Both now use the store view. When the Pixel can't be
+  turned on for a new connection, the reason also goes to Magento's system
+  log, with the store view.
+
+- Hold the connected site script until the shopper accepts cookies [\#2435](https://github.com/mailchimp/mc-magento2/pull/2435)
+
+  With cookie restriction mode on, the extension printed Mailchimp's connected
+  site script on every page, so the Pixel loaded and sent events before the
+  shopper accepted cookies. Where the Pixel is on, the script now loads only
+  after the shopper accepts. Mailchimp popups come from the same script, so
+  they also wait.
+
+**Requirements:** `ebizmarts/mailchimp-lib` 3.0.56 or later.
+
 ## [103.4.89](https://github.com/mailchimp/mc-magento2/tree/103.4.89)
 
 [Full Changelog](https://github.com/mailchimp/mc-magento2/compare/103.4.88...103.4.89)
